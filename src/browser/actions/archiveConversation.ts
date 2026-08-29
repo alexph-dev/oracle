@@ -80,6 +80,7 @@ export async function ensureChatGptConversationUnarchived(
 
 function buildInspectConversationExpression(expectedConversationId: string): string {
   const expected = JSON.stringify(expectedConversationId);
+  const unarchiveLabelPredicate = buildUnarchiveLabelPredicate("text");
   return `(() => {
     const expectedId = ${expected};
     const conversationId = () => location.pathname.match(/\\/c\\/([a-zA-Z0-9-]+)(?=[/?#]|$)/)?.[1] ?? null;
@@ -104,13 +105,11 @@ function buildInspectConversationExpression(expectedConversationId: string): str
       element.getAttribute?.('title'),
       element.textContent,
     ].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const isUnarchiveLabel = (text) => ${unarchiveLabelPredicate};
     if (conversationId() !== expectedId) return { status: 'url-mismatch', url: location.href };
     const control = Array.from(document.querySelectorAll('button, [role="button"]'))
       .filter(visible)
-      .find((element) => {
-        const text = label(element);
-        return text.includes('unarchive') || text.includes('アーカイブを解除');
-      });
+      .find((element) => isUnarchiveLabel(label(element)));
     if (control) return { status: 'unarchive-control', url: location.href };
     return { status: composerReady() ? 'ready' : 'waiting', url: location.href };
   })()`;
@@ -118,6 +117,7 @@ function buildInspectConversationExpression(expectedConversationId: string): str
 
 function buildClickUnarchiveExpression(expectedConversationId: string): string {
   const expected = JSON.stringify(expectedConversationId);
+  const unarchiveLabelPredicate = buildUnarchiveLabelPredicate("text");
   return `(() => {
     const expectedId = ${expected};
     const conversationId = location.pathname.match(/\\/c\\/([a-zA-Z0-9-]+)(?=[/?#]|$)/)?.[1] ?? null;
@@ -130,13 +130,31 @@ function buildClickUnarchiveExpression(expectedConversationId: string): string {
     };
     const label = (element) => [element.getAttribute?.('aria-label'), element.getAttribute?.('title'), element.textContent]
       .filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const isUnarchiveLabel = (text) => ${unarchiveLabelPredicate};
     const control = Array.from(document.querySelectorAll('button, [role="button"]'))
       .filter(visible)
-      .find((element) => label(element).includes('unarchive') || label(element).includes('アーカイブを解除'));
+      .find((element) => isUnarchiveLabel(label(element)));
     if (!control) return { status: 'control-missing' };
     control.click();
     return { status: 'clicked' };
   })()`;
+}
+
+function buildUnarchiveLabelPredicate(labelExpression: string): string {
+  return `${labelExpression}.includes('unarchive') ||
+      ${labelExpression}.includes('restore') ||
+      ${labelExpression}.includes('przywróć') ||
+      ${labelExpression}.includes('przywroc') ||
+      ${labelExpression}.includes('アーカイブを解除')`;
+}
+
+export function buildUnarchiveConversationExpressionsForTest(
+  expectedConversationId = "conversation-id",
+): { inspect: string; click: string } {
+  return {
+    inspect: buildInspectConversationExpression(expectedConversationId),
+    click: buildClickUnarchiveExpression(expectedConversationId),
+  };
 }
 
 export interface BrowserArchiveDecision {

@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import {
   archiveChatGptConversation,
   buildArchiveConversationExpressionForTest,
+  buildUnarchiveConversationExpressionsForTest,
   ensureChatGptConversationUnarchived,
   isProjectChatgptUrl,
   isTemporaryChatgptUrl,
@@ -97,6 +98,17 @@ describe("browser conversation archive policy", () => {
 });
 
 describe("ensureChatGptConversationUnarchived", () => {
+  test("recognizes every supported restore label in inspect and click paths", () => {
+    const expressions = buildUnarchiveConversationExpressionsForTest();
+    for (const expression of Object.values(expressions)) {
+      expect(expression).toContain("includes('unarchive')");
+      expect(expression).toContain("includes('restore')");
+      expect(expression).toContain("includes('przywróć')");
+      expect(expression).toContain("includes('przywroc')");
+      expect(expression).toContain("includes('アーカイブを解除')");
+    }
+  });
+
   test("accepts an already-ready exact conversation", async () => {
     const runtime = {
       evaluate: vi.fn().mockResolvedValue({
