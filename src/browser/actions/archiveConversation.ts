@@ -12,40 +12,69 @@ export async function ensureChatGptConversationUnarchived(
   Runtime: ChromeClient["Runtime"],
   logger: BrowserLogger,
   expectedConversationUrl: string,
+  timeoutMs = 30_000,
+  deps: { now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<void> {
   if (!isRecoverableChatGptConversationUrl(expectedConversationUrl)) {
     throw new Error("Refusing to unarchive an invalid ChatGPT conversation URL.");
   }
   const expectedConversationId = extractStableConversationIdFromUrl(expectedConversationUrl);
-  const evaluated = await Runtime.evaluate({
-    expression: buildUnarchiveConversationExpression(expectedConversationId as string),
-    awaitPromise: true,
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const inspect = async () => {
+    const evaluated = await Runtime.evaluate({
+      expression: buildInspectConversationExpression(expectedConversationId as string),
+      returnByValue: true,
+    });
+    return evaluated.result?.value as
+      | { status: "ready" | "unarchive-control" | "waiting" | "url-mismatch"; url?: string }
+      | undefined;
+  };
+  const waitForState = async (accepted: ReadonlySet<string>, timeoutReason: string) => {
+    const deadline = now() + Math.max(0, timeoutMs);
+    while (true) {
+      const state = await inspect();
+      if (state?.status === "url-mismatch") {
+        throw new Error(
+          "Unable to unarchive the saved ChatGPT conversation (conversation-url-mismatch).",
+        );
+      }
+      if (state && accepted.has(state.status)) return state.status;
+      if (now() >= deadline) {
+        throw new Error(`Unable to unarchive the saved ChatGPT conversation (${timeoutReason}).`);
+      }
+      await sleep(150);
+    }
+  };
+
+  const initialState = await waitForState(
+    new Set(["ready", "unarchive-control"]),
+    "composer-or-unarchive-control-timeout",
+  );
+  if (initialState === "ready") return;
+
+  const clicked = await Runtime.evaluate({
+    expression: buildClickUnarchiveExpression(expectedConversationId as string),
     returnByValue: true,
   });
-  const value = evaluated.result?.value as
-    | { status: "ready" | "unarchived"; conversationUrl?: string }
-    | { status: "failed"; reason: string; conversationUrl?: string }
+  const clickResult = clicked.result?.value as
+    | { status: "clicked" | "url-mismatch" | "control-missing" }
     | undefined;
-  if (value?.status === "ready") return;
-  if (value?.status === "unarchived") {
-    logger("[browser] Unarchived the exact saved ChatGPT conversation for follow-up.");
-    return;
+  if (clickResult?.status !== "clicked") {
+    const reason =
+      clickResult?.status === "url-mismatch"
+        ? "conversation-url-mismatch"
+        : "unarchive-control-not-found";
+    throw new Error(`Unable to unarchive the saved ChatGPT conversation (${reason}).`);
   }
-  const reason = value?.status === "failed" ? value.reason : "unknown-state";
-  throw new Error(`Unable to unarchive the saved ChatGPT conversation (${reason}).`);
+  await waitForState(new Set(["ready"]), "composer-not-restored");
+  logger("[browser] Unarchived the exact saved ChatGPT conversation for follow-up.");
 }
 
-export function buildUnarchiveConversationExpressionForTest(
-  expectedConversationId: string,
-): string {
-  return buildUnarchiveConversationExpression(expectedConversationId);
-}
-
-function buildUnarchiveConversationExpression(expectedConversationId: string): string {
+function buildInspectConversationExpression(expectedConversationId: string): string {
   const expected = JSON.stringify(expectedConversationId);
-  return `(async () => {
+  return `(() => {
     const expectedId = ${expected};
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const conversationId = () => location.pathname.match(/\\/c\\/([a-zA-Z0-9-]+)(?=[/?#]|$)/)?.[1] ?? null;
     const visible = (element) => {
       if (!(element instanceof HTMLElement)) return false;
@@ -64,29 +93,38 @@ function buildUnarchiveConversationExpression(expectedConversationId: string): s
       element.getAttribute?.('title'),
       element.textContent,
     ].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase();
-    if (conversationId() !== expectedId) {
-      return { status: 'failed', reason: 'conversation-url-mismatch', conversationUrl: location.href };
-    }
-    if (composerReady()) return { status: 'ready', conversationUrl: location.href };
+    if (conversationId() !== expectedId) return { status: 'url-mismatch', url: location.href };
+    if (composerReady()) return { status: 'ready', url: location.href };
     const control = Array.from(document.querySelectorAll('button, [role="button"]'))
       .filter(visible)
       .find((element) => {
         const text = label(element);
         return text.includes('unarchive') || text.includes('アーカイブを解除');
       });
-    if (!control) {
-      return { status: 'failed', reason: 'unarchive-control-not-found', conversationUrl: location.href };
-    }
+    return { status: control ? 'unarchive-control' : 'waiting', url: location.href };
+  })()`;
+}
+
+function buildClickUnarchiveExpression(expectedConversationId: string): string {
+  const expected = JSON.stringify(expectedConversationId);
+  return `(() => {
+    const expectedId = ${expected};
+    const conversationId = location.pathname.match(/\\/c\\/([a-zA-Z0-9-]+)(?=[/?#]|$)/)?.[1] ?? null;
+    if (conversationId !== expectedId) return { status: 'url-mismatch' };
+    const visible = (element) => {
+      if (!(element instanceof HTMLElement)) return false;
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    };
+    const label = (element) => [element.getAttribute?.('aria-label'), element.getAttribute?.('title'), element.textContent]
+      .filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const control = Array.from(document.querySelectorAll('button, [role="button"]'))
+      .filter(visible)
+      .find((element) => label(element).includes('unarchive') || label(element).includes('アーカイブを解除'));
+    if (!control) return { status: 'control-missing' };
     control.click();
-    const deadline = Date.now() + 10000;
-    while (Date.now() < deadline) {
-      if (conversationId() !== expectedId) {
-        return { status: 'failed', reason: 'conversation-url-changed', conversationUrl: location.href };
-      }
-      if (composerReady()) return { status: 'unarchived', conversationUrl: location.href };
-      await sleep(150);
-    }
-    return { status: 'failed', reason: 'composer-not-restored', conversationUrl: location.href };
+    return { status: 'clicked' };
   })()`;
 }
 

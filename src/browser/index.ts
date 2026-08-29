@@ -1395,6 +1395,7 @@ export async function runBrowserMode(options: BrowserRunOptions): Promise<Browse
             Runtime,
             logger,
             config.resumeConversationUrl as string,
+            config.inputTimeoutMs,
           ),
         );
       }
@@ -1436,6 +1437,7 @@ export async function runBrowserMode(options: BrowserRunOptions): Promise<Browse
             Runtime,
             logger,
             config.resumeConversationUrl as string,
+            config.inputTimeoutMs,
           ),
         );
         await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
@@ -3114,7 +3116,12 @@ async function runRemoteBrowserMode(
     await ensureNotBlocked(Runtime, config.headless, logger);
     await ensureLoggedIn(Runtime, logger, { remoteSession: true });
     if (config.resumeConversationUrl) {
-      await ensureChatGptConversationUnarchived(Runtime, logger, config.resumeConversationUrl);
+      await ensureChatGptConversationUnarchived(
+        Runtime,
+        logger,
+        config.resumeConversationUrl,
+        config.inputTimeoutMs,
+      );
     }
     await ensurePromptReady(Runtime, config.inputTimeoutMs, logger);
     if (config.resumeConversationUrl) {

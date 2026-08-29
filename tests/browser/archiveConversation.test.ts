@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from "vitest";
 import {
   archiveChatGptConversation,
   buildArchiveConversationExpressionForTest,
-  buildUnarchiveConversationExpressionForTest,
   ensureChatGptConversationUnarchived,
   isProjectChatgptUrl,
   isTemporaryChatgptUrl,
@@ -101,7 +100,7 @@ describe("ensureChatGptConversationUnarchived", () => {
   test("accepts an already-ready exact conversation", async () => {
     const runtime = {
       evaluate: vi.fn().mockResolvedValue({
-        result: { value: { status: "ready", conversationUrl: "https://chatgpt.com/c/abc" } },
+        result: { value: { status: "ready", url: "https://chatgpt.com/c/abc" } },
       }),
     };
     await expect(
@@ -116,9 +115,11 @@ describe("ensureChatGptConversationUnarchived", () => {
   test("reports a confirmed exact-conversation unarchive", async () => {
     const logger = vi.fn();
     const runtime = {
-      evaluate: vi.fn().mockResolvedValue({
-        result: { value: { status: "unarchived", conversationUrl: "https://chatgpt.com/c/abc" } },
-      }),
+      evaluate: vi
+        .fn()
+        .mockResolvedValueOnce({ result: { value: { status: "unarchive-control" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "clicked" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "ready" } } }),
     };
     await ensureChatGptConversationUnarchived(
       runtime as never,
@@ -133,9 +134,8 @@ describe("ensureChatGptConversationUnarchived", () => {
       evaluate: vi.fn().mockResolvedValue({
         result: {
           value: {
-            status: "failed",
-            reason: "conversation-url-mismatch",
-            conversationUrl: "https://chatgpt.com/c/other",
+            status: "url-mismatch",
+            url: "https://chatgpt.com/c/other",
           },
         },
       }),
@@ -161,14 +161,51 @@ describe("ensureChatGptConversationUnarchived", () => {
     expect(runtime.evaluate).not.toHaveBeenCalled();
   });
 
-  test("scopes the DOM action to the exact id and unarchive control", () => {
-    const expression = buildUnarchiveConversationExpressionForTest("abc");
-    expect(expression).toContain('expectedId = "abc"');
-    expect(expression).toContain("conversation-url-mismatch");
-    expect(expression).toContain("unarchive-control-not-found");
-    expect(expression).toContain("composer-not-restored");
-    expect(expression).toContain("unarchive");
-    expect(expression).not.toContain("archive conversation");
+  test("waits through delayed hydration until the exact composer appears", async () => {
+    const runtime = {
+      evaluate: vi
+        .fn()
+        .mockResolvedValueOnce({ result: { value: { status: "waiting" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "waiting" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "ready" } } }),
+    };
+    let time = 0;
+    await expect(
+      ensureChatGptConversationUnarchived(
+        runtime as never,
+        vi.fn() as never,
+        "https://chatgpt.com/c/abc",
+        1000,
+        {
+          now: () => time,
+          sleep: async (ms) => {
+            time += ms;
+          },
+        },
+      ),
+    ).resolves.toBeUndefined();
+    expect(runtime.evaluate).toHaveBeenCalledTimes(3);
+  });
+
+  test("times out clearly when neither composer nor control appears", async () => {
+    const runtime = {
+      evaluate: vi.fn().mockResolvedValue({ result: { value: { status: "waiting" } } }),
+    };
+    let time = 0;
+    await expect(
+      ensureChatGptConversationUnarchived(
+        runtime as never,
+        vi.fn() as never,
+        "https://chatgpt.com/c/abc",
+        300,
+        {
+          now: () => time,
+          sleep: async (ms) => {
+            time += ms;
+          },
+        },
+      ),
+    ).rejects.toThrow(/composer-or-unarchive-control-timeout/);
   });
 });
 
