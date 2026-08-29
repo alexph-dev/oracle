@@ -167,7 +167,12 @@ async function prepareResumedConversation(
     expectedConversationUrl: conversationUrl,
   });
   await ensureUnarchived(Runtime, logger, conversationUrl, timeoutMs);
-  await ensureReady(Runtime, timeoutMs, logger);
+  await waitForHydration(Runtime, timeoutMs, logger, {
+    ensurePromptReady: ensureReady,
+    requirePriorTurns: true,
+    requirePromptReady: true,
+    expectedConversationUrl: conversationUrl,
+  });
 }
 
 export function redactBrowserConfigForDebugLogForTest(

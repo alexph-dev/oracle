@@ -78,8 +78,8 @@ describe("resumed conversation preparation", () => {
     const calls: string[] = [];
     const runtime = {} as never;
     const logger = vi.fn() as never;
-    const waitForHydration = vi.fn(async () => {
-      calls.push("hydrated");
+    const waitForHydration = vi.fn(async (_runtime, _timeout, _logger, options) => {
+      calls.push(options.requirePromptReady ? "settled" : "hydrated");
       return 2;
     });
     const ensureUnarchived = vi.fn(async () => {
@@ -97,10 +97,16 @@ describe("resumed conversation preparation", () => {
       { waitForHydration, ensureUnarchived, ensureReady },
     );
 
-    expect(calls).toEqual(["hydrated", "unarchived", "ready"]);
-    expect(waitForHydration).toHaveBeenCalledWith(runtime, 60_000, logger, {
+    expect(calls).toEqual(["hydrated", "unarchived", "settled"]);
+    expect(waitForHydration).toHaveBeenNthCalledWith(1, runtime, 60_000, logger, {
       requirePriorTurns: true,
       requirePromptReady: false,
+      expectedConversationUrl: "https://chatgpt.com/c/abc",
+    });
+    expect(waitForHydration).toHaveBeenNthCalledWith(2, runtime, 60_000, logger, {
+      ensurePromptReady: ensureReady,
+      requirePriorTurns: true,
+      requirePromptReady: true,
       expectedConversationUrl: "https://chatgpt.com/c/abc",
     });
   });

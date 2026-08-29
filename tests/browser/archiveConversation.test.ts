@@ -106,6 +106,8 @@ describe("ensureChatGptConversationUnarchived", () => {
       expect(expression).toContain("includes('przywróć')");
       expect(expression).toContain("includes('przywroc')");
       expect(expression).toContain("includes('アーカイブを解除')");
+      expect(expression).toContain("archivedPage &&");
+      expect(expression).toContain("includes('conversation is archived')");
     }
   });
 

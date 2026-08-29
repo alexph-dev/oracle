@@ -80,7 +80,8 @@ export async function ensureChatGptConversationUnarchived(
 
 function buildInspectConversationExpression(expectedConversationId: string): string {
   const expected = JSON.stringify(expectedConversationId);
-  const unarchiveLabelPredicate = buildUnarchiveLabelPredicate("text");
+  const unarchiveLabelPredicate = buildUnarchiveLabelPredicate("text", "archivedPage");
+  const archivedPagePredicate = buildArchivedPagePredicate("pageText");
   return `(() => {
     const expectedId = ${expected};
     const conversationId = () => location.pathname.match(/\\/c\\/([a-zA-Z0-9-]+)(?=[/?#]|$)/)?.[1] ?? null;
@@ -105,6 +106,8 @@ function buildInspectConversationExpression(expectedConversationId: string): str
       element.getAttribute?.('title'),
       element.textContent,
     ].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const pageText = String(document.body?.innerText ?? '').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const archivedPage = ${archivedPagePredicate};
     const isUnarchiveLabel = (text) => ${unarchiveLabelPredicate};
     if (conversationId() !== expectedId) return { status: 'url-mismatch', url: location.href };
     const control = Array.from(document.querySelectorAll('button, [role="button"]'))
@@ -117,7 +120,8 @@ function buildInspectConversationExpression(expectedConversationId: string): str
 
 function buildClickUnarchiveExpression(expectedConversationId: string): string {
   const expected = JSON.stringify(expectedConversationId);
-  const unarchiveLabelPredicate = buildUnarchiveLabelPredicate("text");
+  const unarchiveLabelPredicate = buildUnarchiveLabelPredicate("text", "archivedPage");
+  const archivedPagePredicate = buildArchivedPagePredicate("pageText");
   return `(() => {
     const expectedId = ${expected};
     const conversationId = location.pathname.match(/\\/c\\/([a-zA-Z0-9-]+)(?=[/?#]|$)/)?.[1] ?? null;
@@ -130,6 +134,8 @@ function buildClickUnarchiveExpression(expectedConversationId: string): string {
     };
     const label = (element) => [element.getAttribute?.('aria-label'), element.getAttribute?.('title'), element.textContent]
       .filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const pageText = String(document.body?.innerText ?? '').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const archivedPage = ${archivedPagePredicate};
     const isUnarchiveLabel = (text) => ${unarchiveLabelPredicate};
     const control = Array.from(document.querySelectorAll('button, [role="button"]'))
       .filter(visible)
@@ -140,12 +146,25 @@ function buildClickUnarchiveExpression(expectedConversationId: string): string {
   })()`;
 }
 
-function buildUnarchiveLabelPredicate(labelExpression: string): string {
+function buildUnarchiveLabelPredicate(
+  labelExpression: string,
+  archivedPageExpression: string,
+): string {
   return `${labelExpression}.includes('unarchive') ||
-      ${labelExpression}.includes('restore') ||
-      ${labelExpression}.includes('przywróć') ||
-      ${labelExpression}.includes('przywroc') ||
-      ${labelExpression}.includes('アーカイブを解除')`;
+      ${labelExpression}.includes('アーカイブを解除') ||
+      (${archivedPageExpression} && (
+        ${labelExpression}.includes('restore') ||
+        ${labelExpression}.includes('przywróć') ||
+        ${labelExpression}.includes('przywroc')
+      ))`;
+}
+
+function buildArchivedPagePredicate(pageTextExpression: string): string {
+  return `${pageTextExpression}.includes('conversation is archived') ||
+      ${pageTextExpression}.includes('conversation has been archived') ||
+      ${pageTextExpression}.includes('chat is archived') ||
+      ${pageTextExpression}.includes('zarchiwizowan') ||
+      ${pageTextExpression}.includes('アーカイブされ')`;
 }
 
 export function buildUnarchiveConversationExpressionsForTest(
