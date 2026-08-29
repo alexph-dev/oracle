@@ -147,6 +147,29 @@ function redactBrowserConfigForDebugLog(config: Record<string, unknown>): Record
   return redacted;
 }
 
+async function prepareResumedConversation(
+  Runtime: ChromeClient["Runtime"],
+  logger: BrowserLogger,
+  conversationUrl: string,
+  timeoutMs: number,
+  deps: {
+    waitForHydration?: typeof waitForResumedConversationHydration;
+    ensureUnarchived?: typeof ensureChatGptConversationUnarchived;
+    ensureReady?: typeof ensurePromptReady;
+  } = {},
+): Promise<void> {
+  const waitForHydration = deps.waitForHydration ?? waitForResumedConversationHydration;
+  const ensureUnarchived = deps.ensureUnarchived ?? ensureChatGptConversationUnarchived;
+  const ensureReady = deps.ensureReady ?? ensurePromptReady;
+  await waitForHydration(Runtime, timeoutMs, logger, {
+    requirePriorTurns: true,
+    requirePromptReady: false,
+    expectedConversationUrl: conversationUrl,
+  });
+  await ensureUnarchived(Runtime, logger, conversationUrl, timeoutMs);
+  await ensureReady(Runtime, timeoutMs, logger);
+}
+
 export function redactBrowserConfigForDebugLogForTest(
   config: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -1391,22 +1414,15 @@ export async function runBrowserMode(options: BrowserRunOptions): Promise<Browse
       await raceWithDisconnect(ensureLoggedIn(Runtime, logger));
       if (isResumingConversation) {
         await raceWithDisconnect(
-          ensureChatGptConversationUnarchived(
+          prepareResumedConversation(
             Runtime,
             logger,
             config.resumeConversationUrl as string,
             config.inputTimeoutMs,
           ),
         );
-      }
-      await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
-      if (isResumingConversation) {
-        await raceWithDisconnect(
-          waitForResumedConversationHydration(Runtime, config.inputTimeoutMs, logger, {
-            requirePriorTurns: true,
-            expectedConversationUrl: config.resumeConversationUrl as string,
-          }),
-        );
+      } else {
+        await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
       }
     } else {
       const baseUrl = CHATGPT_URL;
@@ -1433,14 +1449,13 @@ export async function runBrowserMode(options: BrowserRunOptions): Promise<Browse
         );
         await raceWithDisconnect(ensureNotBlocked(Runtime, config.headless, logger));
         await raceWithDisconnect(
-          ensureChatGptConversationUnarchived(
+          prepareResumedConversation(
             Runtime,
             logger,
             config.resumeConversationUrl as string,
             config.inputTimeoutMs,
           ),
         );
-        await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
       } else if (config.url !== baseUrl) {
         await raceWithDisconnect(
           navigateToPromptReadyWithFallback(Page, Runtime, {
@@ -1453,19 +1468,6 @@ export async function runBrowserMode(options: BrowserRunOptions): Promise<Browse
         );
       } else {
         await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
-      }
-      if (isResumingConversation) {
-        // A resumed thread loads its prior history after navigation; ChatGPT can reset the
-        // composer mid-hydration and wipe a freshly-typed prompt. Wait for hydration to settle
-        // and re-confirm the composer before the prompt is typed/submitted below. Wrapped in
-        // raceWithDisconnect so a dropped client aborts immediately instead of polling to the
-        // hydration deadline. Shared with the remote path via the same helper.
-        await raceWithDisconnect(
-          waitForResumedConversationHydration(Runtime, config.inputTimeoutMs, logger, {
-            requirePriorTurns: true,
-            expectedConversationUrl: config.resumeConversationUrl as string,
-          }),
-        );
       }
     }
     const chatMode = await raceWithDisconnect(
@@ -3116,19 +3118,14 @@ async function runRemoteBrowserMode(
     await ensureNotBlocked(Runtime, config.headless, logger);
     await ensureLoggedIn(Runtime, logger, { remoteSession: true });
     if (config.resumeConversationUrl) {
-      await ensureChatGptConversationUnarchived(
+      await prepareResumedConversation(
         Runtime,
         logger,
         config.resumeConversationUrl,
         config.inputTimeoutMs,
       );
-    }
-    await ensurePromptReady(Runtime, config.inputTimeoutMs, logger);
-    if (config.resumeConversationUrl) {
-      await waitForResumedConversationHydration(Runtime, config.inputTimeoutMs, logger, {
-        requirePriorTurns: true,
-        expectedConversationUrl: config.resumeConversationUrl,
-      });
+    } else {
+      await ensurePromptReady(Runtime, config.inputTimeoutMs, logger);
     }
     const chatMode = await ensureChatMode(Runtime, Input, config.inputTimeoutMs, logger, {
       resetWorkConversation:
@@ -3971,6 +3968,7 @@ export const __test__ = {
   isImageOnlyUiChromeText,
   listIgnoredRemoteChromeFlags,
   normalizeAuthenticatedModelSelectionError,
+  prepareResumedConversation,
   resolveManualLoginWaitMs,
   shouldApplyThinkingTimeSelection,
   shouldCleanupBlankTabsAfterLastLease,

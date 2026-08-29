@@ -119,6 +119,8 @@ describe("ensureChatGptConversationUnarchived", () => {
         .fn()
         .mockResolvedValueOnce({ result: { value: { status: "unarchive-control" } } })
         .mockResolvedValueOnce({ result: { value: { status: "clicked" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "ready" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "ready" } } })
         .mockResolvedValueOnce({ result: { value: { status: "ready" } } }),
     };
     await ensureChatGptConversationUnarchived(
@@ -167,6 +169,8 @@ describe("ensureChatGptConversationUnarchived", () => {
         .fn()
         .mockResolvedValueOnce({ result: { value: { status: "waiting" } } })
         .mockResolvedValueOnce({ result: { value: { status: "waiting" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "ready" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "ready" } } })
         .mockResolvedValueOnce({ result: { value: { status: "ready" } } }),
     };
     let time = 0;
@@ -184,7 +188,67 @@ describe("ensureChatGptConversationUnarchived", () => {
         },
       ),
     ).resolves.toBeUndefined();
-    expect(runtime.evaluate).toHaveBeenCalledTimes(3);
+    expect(runtime.evaluate).toHaveBeenCalledTimes(5);
+  });
+
+  test("does not accept a transient composer before the archived state hydrates", async () => {
+    const runtime = {
+      evaluate: vi
+        .fn()
+        .mockResolvedValueOnce({ result: { value: { status: "ready" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "waiting" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "unarchive-control" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "clicked" } } })
+        .mockResolvedValue({ result: { value: { status: "ready" } } }),
+    };
+    let time = 0;
+    await expect(
+      ensureChatGptConversationUnarchived(
+        runtime as never,
+        vi.fn() as never,
+        "https://chatgpt.com/c/abc",
+        2000,
+        {
+          now: () => time,
+          sleep: async (ms) => {
+            time += ms;
+          },
+        },
+      ),
+    ).resolves.toBeUndefined();
+    expect(runtime.evaluate).toHaveBeenCalledTimes(7);
+  });
+
+  test("prefers an archived-state control over a simultaneous prompt-like element", async () => {
+    const runtime = {
+      evaluate: vi
+        .fn()
+        .mockResolvedValueOnce({
+          result: {
+            value: {
+              status: "unarchive-control",
+              fixture: { archivedBanner: true, promptLikeElement: true },
+            },
+          },
+        })
+        .mockResolvedValueOnce({ result: { value: { status: "clicked" } } })
+        .mockResolvedValue({ result: { value: { status: "ready" } } }),
+    };
+    let time = 0;
+    await ensureChatGptConversationUnarchived(
+      runtime as never,
+      vi.fn() as never,
+      "https://chatgpt.com/c/abc",
+      2000,
+      {
+        now: () => time,
+        sleep: async (ms) => {
+          time += ms;
+        },
+      },
+    );
+    expect(runtime.evaluate).toHaveBeenCalledTimes(5);
+    expect(runtime.evaluate.mock.calls[1]?.[0]?.expression).toContain("control.click()");
   });
 
   test("times out clearly when neither composer nor control appears", async () => {

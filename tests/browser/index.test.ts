@@ -73,6 +73,39 @@ describe("shouldPreserveBrowserOnErrorForTest", () => {
   });
 });
 
+describe("resumed conversation preparation", () => {
+  test("hydrates the exact prior turns before unarchive and prompt readiness", async () => {
+    const calls: string[] = [];
+    const runtime = {} as never;
+    const logger = vi.fn() as never;
+    const waitForHydration = vi.fn(async () => {
+      calls.push("hydrated");
+      return 2;
+    });
+    const ensureUnarchived = vi.fn(async () => {
+      calls.push("unarchived");
+    });
+    const ensureReady = vi.fn(async () => {
+      calls.push("ready");
+    });
+
+    await __test__.prepareResumedConversation(
+      runtime,
+      logger,
+      "https://chatgpt.com/c/abc",
+      60_000,
+      { waitForHydration, ensureUnarchived, ensureReady },
+    );
+
+    expect(calls).toEqual(["hydrated", "unarchived", "ready"]);
+    expect(waitForHydration).toHaveBeenCalledWith(runtime, 60_000, logger, {
+      requirePriorTurns: true,
+      requirePromptReady: false,
+      expectedConversationUrl: "https://chatgpt.com/c/abc",
+    });
+  });
+});
+
 describe("authenticated model-selection errors", () => {
   test("preserves picker diagnostics without adding cookie guidance", () => {
     const error = new BrowserAutomationError(

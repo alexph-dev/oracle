@@ -32,6 +32,7 @@ export async function ensureChatGptConversationUnarchived(
   };
   const waitForState = async (accepted: ReadonlySet<string>, timeoutReason: string) => {
     const deadline = now() + Math.max(0, timeoutMs);
+    let readyObservations = 0;
     while (true) {
       const state = await inspect();
       if (state?.status === "url-mismatch") {
@@ -39,7 +40,13 @@ export async function ensureChatGptConversationUnarchived(
           "Unable to unarchive the saved ChatGPT conversation (conversation-url-mismatch).",
         );
       }
-      if (state && accepted.has(state.status)) return state.status;
+      if (state?.status === "ready") {
+        readyObservations += 1;
+        if (accepted.has("ready") && readyObservations >= 3) return "ready";
+      } else {
+        readyObservations = 0;
+        if (state && accepted.has(state.status)) return state.status;
+      }
       if (now() >= deadline) {
         throw new Error(`Unable to unarchive the saved ChatGPT conversation (${timeoutReason}).`);
       }
@@ -87,21 +94,25 @@ function buildInspectConversationExpression(expectedConversationId: string): str
       '[data-testid="prompt-textarea"]',
       'textarea[data-id="prompt-textarea"]',
       'textarea[name="prompt-textarea"]',
-    ].join(','))).some(visible);
+    ].join(','))).some((element) => {
+      if (!visible(element) || element.getAttribute('aria-disabled') === 'true') return false;
+      if (element instanceof HTMLTextAreaElement) return !element.disabled && !element.readOnly;
+      return element.isContentEditable && element.getAttribute('contenteditable') !== 'false';
+    });
     const label = (element) => [
       element.getAttribute?.('aria-label'),
       element.getAttribute?.('title'),
       element.textContent,
     ].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase();
     if (conversationId() !== expectedId) return { status: 'url-mismatch', url: location.href };
-    if (composerReady()) return { status: 'ready', url: location.href };
     const control = Array.from(document.querySelectorAll('button, [role="button"]'))
       .filter(visible)
       .find((element) => {
         const text = label(element);
         return text.includes('unarchive') || text.includes('アーカイブを解除');
       });
-    return { status: control ? 'unarchive-control' : 'waiting', url: location.href };
+    if (control) return { status: 'unarchive-control', url: location.href };
+    return { status: composerReady() ? 'ready' : 'waiting', url: location.href };
   })()`;
 }
 
