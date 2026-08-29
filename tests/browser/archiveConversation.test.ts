@@ -2,6 +2,8 @@ import { describe, expect, test, vi } from "vitest";
 import {
   archiveChatGptConversation,
   buildArchiveConversationExpressionForTest,
+  buildUnarchiveConversationExpressionForTest,
+  ensureChatGptConversationUnarchived,
   isProjectChatgptUrl,
   isTemporaryChatgptUrl,
   resolveBrowserArchiveDecision,
@@ -92,6 +94,81 @@ describe("browser conversation archive policy", () => {
     expect(isTemporaryChatgptUrl("https://chatgpt.com/?temporary-chat=true")).toBe(true);
     expect(isTemporaryChatgptUrl("https://chatgpt.com/?temporary-chat=false")).toBe(false);
     expect(isTemporaryChatgptUrl("https://chatgpt.com/c/abc")).toBe(false);
+  });
+});
+
+describe("ensureChatGptConversationUnarchived", () => {
+  test("accepts an already-ready exact conversation", async () => {
+    const runtime = {
+      evaluate: vi.fn().mockResolvedValue({
+        result: { value: { status: "ready", conversationUrl: "https://chatgpt.com/c/abc" } },
+      }),
+    };
+    await expect(
+      ensureChatGptConversationUnarchived(
+        runtime as never,
+        vi.fn() as never,
+        "https://chatgpt.com/c/abc",
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  test("reports a confirmed exact-conversation unarchive", async () => {
+    const logger = vi.fn();
+    const runtime = {
+      evaluate: vi.fn().mockResolvedValue({
+        result: { value: { status: "unarchived", conversationUrl: "https://chatgpt.com/c/abc" } },
+      }),
+    };
+    await ensureChatGptConversationUnarchived(
+      runtime as never,
+      logger as never,
+      "https://chatgpt.com/c/abc",
+    );
+    expect(logger).toHaveBeenCalledWith(expect.stringContaining("exact saved"));
+  });
+
+  test("fails closed when the loaded conversation differs", async () => {
+    const runtime = {
+      evaluate: vi.fn().mockResolvedValue({
+        result: {
+          value: {
+            status: "failed",
+            reason: "conversation-url-mismatch",
+            conversationUrl: "https://chatgpt.com/c/other",
+          },
+        },
+      }),
+    };
+    await expect(
+      ensureChatGptConversationUnarchived(
+        runtime as never,
+        vi.fn() as never,
+        "https://chatgpt.com/c/abc",
+      ),
+    ).rejects.toThrow(/conversation-url-mismatch/);
+  });
+
+  test("rejects unsafe expected URLs before touching the browser", async () => {
+    const runtime = { evaluate: vi.fn() };
+    await expect(
+      ensureChatGptConversationUnarchived(
+        runtime as never,
+        vi.fn() as never,
+        "https://example.com/c/abc",
+      ),
+    ).rejects.toThrow(/invalid ChatGPT conversation URL/);
+    expect(runtime.evaluate).not.toHaveBeenCalled();
+  });
+
+  test("scopes the DOM action to the exact id and unarchive control", () => {
+    const expression = buildUnarchiveConversationExpressionForTest("abc");
+    expect(expression).toContain('expectedId = "abc"');
+    expect(expression).toContain("conversation-url-mismatch");
+    expect(expression).toContain("unarchive-control-not-found");
+    expect(expression).toContain("composer-not-restored");
+    expect(expression).toContain("unarchive");
+    expect(expression).not.toContain("archive conversation");
   });
 });
 

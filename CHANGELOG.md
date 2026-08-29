@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Browser: make saved ChatGPT `--followup` sessions unarchive only their exact conversation before prompt preparation, fail closed if navigation resolves elsewhere, and keep the child conversation unarchived.
 - Browser: retain per-file attachment evidence through local/remote upload and send checks, including filename-less images; activate and stabilize the send target without replaying a dispatched prompt. Fixes #418. Thanks @hubofvalley!
 - Remote: allocate unique upload basenames for primary and fallback attachments that collide after sanitization, preserving original display paths and every payload. Fixes #387. Thanks @postoso!
 - Browser: attach to running Chrome when `DevToolsActivePort` metadata is absent, with IPv6 support and bounded endpoint retries that include response-body reads. Fixes #414. Thanks @devYRPauli!

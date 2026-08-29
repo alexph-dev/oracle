@@ -105,6 +105,7 @@ import { connectToExistingChatGptTab } from "./liveTabs.js";
 import { captureBrowserDiagnostics } from "./domDebug.js";
 import {
   archiveChatGptConversation,
+  ensureChatGptConversationUnarchived,
   resolveBrowserArchiveDecision,
 } from "./actions/archiveConversation.js";
 import {
@@ -1388,6 +1389,15 @@ export async function runBrowserMode(options: BrowserRunOptions): Promise<Browse
       }
       await raceWithDisconnect(ensureNotBlocked(Runtime, config.headless, logger));
       await raceWithDisconnect(ensureLoggedIn(Runtime, logger));
+      if (isResumingConversation) {
+        await raceWithDisconnect(
+          ensureChatGptConversationUnarchived(
+            Runtime,
+            logger,
+            config.resumeConversationUrl as string,
+          ),
+        );
+      }
       await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
       if (isResumingConversation) {
         await raceWithDisconnect(
@@ -1421,6 +1431,13 @@ export async function runBrowserMode(options: BrowserRunOptions): Promise<Browse
           navigateToChatGPT(Page, Runtime, config.resumeConversationUrl as string, logger),
         );
         await raceWithDisconnect(ensureNotBlocked(Runtime, config.headless, logger));
+        await raceWithDisconnect(
+          ensureChatGptConversationUnarchived(
+            Runtime,
+            logger,
+            config.resumeConversationUrl as string,
+          ),
+        );
         await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
       } else if (config.url !== baseUrl) {
         await raceWithDisconnect(
@@ -3096,6 +3113,9 @@ async function runRemoteBrowserMode(
     }
     await ensureNotBlocked(Runtime, config.headless, logger);
     await ensureLoggedIn(Runtime, logger, { remoteSession: true });
+    if (config.resumeConversationUrl) {
+      await ensureChatGptConversationUnarchived(Runtime, logger, config.resumeConversationUrl);
+    }
     await ensurePromptReady(Runtime, config.inputTimeoutMs, logger);
     if (config.resumeConversationUrl) {
       await waitForResumedConversationHydration(Runtime, config.inputTimeoutMs, logger, {
