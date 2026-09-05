@@ -103,6 +103,103 @@ function waitForChildOutput(child: CliChild, timeoutMs: number): Promise<void> {
 }
 
 describe("oracle CLI integration", () => {
+  test.each([
+    {
+      name: "explicit Astra model",
+      configModel: "gpt-5.6-sol",
+      args: ["--model", "gpt-6-pro"],
+      expected: "target=Latest; requested=gpt-6-pro",
+    },
+    {
+      name: "configured Astra default",
+      configModel: "gpt-6-pro",
+      args: [],
+      expected: "target=Latest; requested=gpt-6-pro",
+    },
+    {
+      name: "Astra default over the parent's ignored picker",
+      configModel: "gpt-6-pro",
+      parentStrategy: "ignore",
+      args: [],
+      expected: "target=Latest; requested=gpt-6-pro",
+    },
+    {
+      name: "explicit Sol model over an Astra default",
+      configModel: "gpt-6-pro",
+      args: ["--model", "gpt-5.6-sol"],
+      expected: "target=GPT-5.6 Sol; requested=gpt-5.6-sol",
+    },
+    {
+      name: "parent model when no preference is supplied",
+      configModel: undefined,
+      args: [],
+      expected: "target=GPT-5.6 Sol; requested=gpt-5.6-sol",
+    },
+    {
+      name: "explicit Gemini rejection",
+      configModel: "gpt-6-pro",
+      args: ["--model", "gemini-3-pro"],
+      error: "cannot continue this ChatGPT conversation",
+    },
+    {
+      name: "configured Gemini rejection",
+      configModel: "gemini-3-pro",
+      args: [],
+      error: "cannot continue this ChatGPT conversation",
+    },
+  ])(
+    "uses the $name for a browser follow-up to a Sol conversation",
+    async ({ configModel, parentStrategy, args, expected, error }) => {
+      const oracleHome = await mkdtemp(path.join(os.tmpdir(), "oracle-followup-model-"));
+      try {
+        const parentDir = path.join(oracleHome, "sessions", "sol-parent");
+        await mkdir(parentDir, { recursive: true });
+        await writeFile(
+          path.join(oracleHome, "config.json"),
+          JSON.stringify({ engine: "browser", model: configModel }),
+        );
+        await writeFile(
+          path.join(parentDir, "meta.json"),
+          JSON.stringify({
+            id: "sol-parent",
+            createdAt: "2026-09-05T07:00:00.000Z",
+            status: "completed",
+            mode: "browser",
+            model: "gpt-5.6-sol",
+            options: {},
+            browser: {
+              config: {
+                desiredModel: "GPT-5.6 Sol",
+                modelStrategy: parentStrategy,
+                thinkingTime: "standard",
+                manualLogin: true,
+                manualLoginProfileDir: path.join(oracleHome, "profile"),
+              },
+              runtime: { conversationId: "existing-sol-conversation" },
+            },
+          }),
+        );
+        const result = await execCli(
+          ["--followup", "sol-parent", "--dry-run", "summary", "-p", "How many remain?", ...args],
+          {
+            env: { ...process.env, ORACLE_HOME_DIR: oracleHome, OPENAI_API_KEY: "" },
+            timeout: INTEGRATION_TIMEOUT,
+          },
+        );
+        if (error) {
+          expect(result.code).toBe(1);
+          expect(result.stderr).toContain(error);
+        } else {
+          expect(result.code, result.stderr).toBe(0);
+          expect(result.stdout).toContain(expected);
+        }
+      } finally {
+        await rm(oracleHome, { recursive: true, force: true });
+      }
+    },
+    INTEGRATION_TIMEOUT,
+  );
+
   test(
     "exits nonzero when a detached worker receives an unknown session id",
     async () => {

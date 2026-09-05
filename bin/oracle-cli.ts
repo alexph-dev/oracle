@@ -2114,6 +2114,7 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     options.browserAttachmentTimeout = attachmentTimeoutEnv;
   }
 
+  const hasModelPreference = !optionUsesDefault("model") || Boolean(userConfig.model);
   let browserFollowup: Awaited<ReturnType<typeof resolveBrowserFollowupReference>> = null;
   if (options.followup) {
     if (normalizedMultiModels.length > 0) {
@@ -2122,8 +2123,15 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     browserFollowup = await resolveBrowserFollowupReference(options.followup, sessionStore);
     if (browserFollowup) {
       engine = "browser";
-      resolvedOptions.model = browserFollowup.model;
-      resolvedOptions.effectiveModelId = browserFollowup.model;
+      resolvedOptions.model = hasModelPreference
+        ? inferModelFromLabel(cliModelArg)
+        : browserFollowup.model;
+      if (!resolvedOptions.model.startsWith("gpt-") || resolvedOptions.model.includes("codex")) {
+        throw new Error(
+          `Model ${resolvedOptions.model} cannot continue this ChatGPT conversation. Choose a ChatGPT browser model such as gpt-6-pro.`,
+        );
+      }
+      resolvedOptions.effectiveModelId = resolvedOptions.model;
       resolvedOptions.followupSessionId = browserFollowup.sessionId;
       resolvedOptions.browserResumeConversationUrl = browserFollowup.resumeConversationUrl;
     } else {
@@ -2156,18 +2164,32 @@ async function runRootCommand(options: CliOptions): Promise<void> {
   const sessionMode: SessionMode = engine === "browser" ? "browser" : "api";
   const browserConfig = await (async (): Promise<BrowserSessionConfig | undefined> => {
     if (sessionMode !== "browser") return undefined;
-    if (browserFollowup) {
-      return browserFollowup.browserConfig;
-    }
     const { buildBrowserConfig, resolveBrowserModelLabel } =
       await import("../src/cli/browserConfig.js");
+    const requestedModel = browserFollowup && !hasModelPreference ? activeModel : cliModelArg;
     const config = await buildBrowserConfig({
       ...options,
       remoteHost: remoteHost ?? undefined,
       model: activeModel,
-      browserRequestedModel: cliModelArg,
-      browserModelLabel: resolveBrowserModelLabel(cliModelArg, activeModel),
+      browserRequestedModel: requestedModel,
+      browserModelLabel: resolveBrowserModelLabel(requestedModel, activeModel),
+      browserThinkingTime:
+        options.browserThinkingTime ??
+        (!hasModelPreference ? browserFollowup?.browserConfig.thinkingTime : undefined),
+      browserModelStrategy:
+        options.browserModelStrategy ??
+        (!hasModelPreference ? browserFollowup?.browserConfig.modelStrategy : undefined),
     });
+    if (browserFollowup) {
+      // Keep the conversation and signed-in profile, but resolve this turn's
+      // model and effort from the current request instead of freezing its parent.
+      return {
+        ...browserFollowup.browserConfig,
+        desiredModel: config.desiredModel,
+        thinkingTime: config.thinkingTime,
+        modelStrategy: config.modelStrategy,
+      };
+    }
     return resolvedOptions.browserResumeConversationUrl
       ? { ...config, resumeConversationUrl: resolvedOptions.browserResumeConversationUrl }
       : config;
