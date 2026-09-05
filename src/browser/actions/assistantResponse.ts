@@ -7,7 +7,10 @@ import {
   FINISHED_ACTIONS_SELECTOR,
   STOP_BUTTON_SELECTORS,
 } from "../constants.js";
-import { buildConversationTurnListExpression } from "../conversationTurns.js";
+import {
+  buildConversationTurnIndexExpression,
+  buildConversationTurnListExpression,
+} from "../conversationTurns.js";
 import { buildThinkingActivePredicateJs, readThinkingActivity } from "./thinkingStatus.js";
 import { delay } from "../utils.js";
 import {
@@ -798,7 +801,7 @@ function buildCompletionVisibilityExpression(
     for (let i = turns.length - 1; i >= 0; i--) {
       if (isAssistantTurn(turns[i])) {
         lastAssistantTurn = turns[i];
-        lastAssistantIndex = i;
+        lastAssistantIndex = ${buildConversationTurnIndexExpression("turns[i]", "i")};
         break;
       }
     }
@@ -1239,6 +1242,7 @@ function buildAssistantExtractor(functionName: string): string {
     const turns = ${buildConversationTurnListExpression()};
     for (let index = turns.length - 1; index >= 0; index -= 1) {
       const turn = turns[index];
+      const turnIndex = ${buildConversationTurnIndexExpression("turn", "index")};
       if (!isAssistantTurn(turn)) {
         continue;
       }
@@ -1274,10 +1278,10 @@ function buildAssistantExtractor(functionName: string): string {
         /^(?:reasoning\\s+|pro thinking\\s+)?thought for \\d+(?:\\.\\d+)?\\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\\s+edit$/.test(normalizedText);
       if (generatedImages.length > 0 && imageOnlyChrome) {
         const label = generatedImages.length === 1 ? 'Generated image.' : \`Generated \${generatedImages.length} images.\`;
-        return { text: label, html: messageRoot?.innerHTML ?? html, messageId, turnId, turnIndex: index };
+        return { text: label, html: messageRoot?.innerHTML ?? html, messageId, turnId, turnIndex };
       }
       if (text.trim()) {
-        return { text, html, messageId, turnId, turnIndex: index };
+        return { text, html, messageId, turnId, turnIndex };
       }
     }
     return null;
@@ -1325,7 +1329,7 @@ function buildMarkdownFallbackExtractor(minTurnLiteral?: string): string {
     const hasTurns = turnNodes.length > 0;
     const resolveTurnIndex = (node) => {
       const idx = turnNodes.findIndex((turn) => turn === node || turn.contains?.(node));
-      return idx >= 0 ? idx : null;
+      return idx >= 0 ? ${buildConversationTurnIndexExpression("turnNodes[idx]", "idx")} : null;
     };
     const normalize = (value) => String(value || '').toLowerCase().replace(/\\s+/g, ' ').trim();
     const collectLastUser = (scope) => {

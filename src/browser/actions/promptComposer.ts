@@ -779,6 +779,7 @@ async function verifyPromptCommitted(
 	    const normalizedPrompt = normalize(${encodedPrompt});
 	    const normalizedPromptPrefix = normalizedPrompt.slice(0, 120);
 	    const articles = ${buildConversationTurnListExpression()};
+	    const turnsCount = ${buildConversationTurnCountExpression()};
 	    const normalizedTurns = articles.map((node) => normalize(node?.innerText));
 	    const readValue = (node) => {
 	      if (!node) return '';
@@ -806,7 +807,7 @@ async function verifyPromptCommitted(
 		      (lastTurn.includes(normalizedPrompt) ||
 		        (normalizedPromptPrefix.length > 30 && lastTurn.includes(normalizedPromptPrefix)));
 		    const baseline = ${baselineLiteral};
-		    const hasNewTurn = baseline < 0 ? false : normalizedTurns.length > baseline;
+		    const hasNewTurn = baseline < 0 ? false : turnsCount > baseline;
 		    const stopVisible = Boolean(document.querySelector(${stopSelectorLiteral}));
 		    const assistantVisible = Boolean(
 		      document.querySelector(${assistantSelectorLiteral}) ||
@@ -834,7 +835,7 @@ async function verifyPromptCommitted(
       fallbackValue,
       editorValue,
       lastTurn,
-      turnsCount: normalizedTurns.length,
+      turnsCount,
     };
   })()`;
 

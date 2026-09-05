@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Browser: retain ChatGPT's stable turn positions when older messages leave the DOM, so long follow-ups finish and save their answers instead of waiting until timeout; use the same boundary for prompt confirmation, recovery, and artifacts.
 - Browser: honor the current model and effort when continuing a saved conversation instead of silently restoring its parent model; verify model selection on resumed local and remote browser runs.
 - Browser: recognize Astra's `Pro`, `6 Pro`, and `6Pro` composer pills as effort controls for `Latest`, while still requiring the picker to verify the requested tier.
 - CLI: run Astra Pro browser consultations in the existing detached worker, preserving long reviews after the foreground CLI exits and supporting `--no-wait`.

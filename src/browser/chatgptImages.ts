@@ -8,7 +8,10 @@ import type {
   SavedBrowserImage,
 } from "./types.js";
 import { ASSISTANT_ROLE_SELECTOR } from "./constants.js";
-import { buildConversationTurnListExpression } from "./conversationTurns.js";
+import {
+  buildConversationTurnIndexExpression,
+  buildConversationTurnListExpression,
+} from "./conversationTurns.js";
 import { delay } from "./utils.js";
 import { readAssistantSnapshot } from "./pageActions.js";
 import { getOracleHomeDir } from "../oracleHome.js";
@@ -114,14 +117,14 @@ function buildAssistantImageExpression(minTurnIndex?: number): string {
     for (let index = turns.length - 1; index >= 0; index -= 1) {
       const turn = turns[index];
       if (!isAssistantTurn(turn)) continue;
-      if (MIN_TURN_INDEX >= 0 && index < MIN_TURN_INDEX) continue;
+      if (MIN_TURN_INDEX >= 0 && ${buildConversationTurnIndexExpression("turn", "index")} < MIN_TURN_INDEX) continue;
       const messageRoot = turn.querySelector(ASSISTANT_SELECTOR) || turn;
       const images = serializeImages(messageRoot);
       if (images.length > 0) return images;
     }
     const boundary =
       MIN_TURN_INDEX > 0 && turns.length > 0
-        ? turns[Math.min(MIN_TURN_INDEX - 1, turns.length - 1)]
+        ? (turns.filter((turn, index) => ${buildConversationTurnIndexExpression("turn", "index")} < MIN_TURN_INDEX).at(-1) ?? turns[0])
         : null;
     return Array.from(document.querySelectorAll('img'))
       .filter(isGeneratedImage)

@@ -16,6 +16,16 @@ function evaluate(expression: string, responses: Map<string, unknown[]>): unknow
 }
 
 describe("conversation turn expressions", () => {
+  test("keeps the submission boundary when older turns are unmounted", () => {
+    const turn = (index: number) => ({ getAttribute: () => `conversation-turn-${index}` });
+    const responses = new Map([
+      [CONVERSATION_TURN_CONTAINER_SELECTOR, [turn(6), turn(7), turn(8)]],
+    ]);
+    expect(evaluate(buildConversationTurnCountExpression(), responses)).toBe(9);
+    responses.set(CONVERSATION_TURN_CONTAINER_SELECTOR, [turn(8), turn(9), turn(10)]);
+    expect(evaluate(buildConversationTurnCountExpression(), responses)).toBe(11);
+  });
+
   test("prefers top-level turn containers over nested broad-selector matches", () => {
     const containers = [{ id: "user" }, { id: "assistant" }];
     const nestedMatches = [...containers, { id: "nested-assistant" }];

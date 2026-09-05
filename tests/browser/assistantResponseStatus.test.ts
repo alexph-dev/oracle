@@ -240,6 +240,15 @@ describe("completion action correlation", () => {
     ).toBe(true);
   });
 
+  test("correlates identity-less completion against the absolute virtualized turn", () => {
+    const current = new FakeTurn(
+      { "data-turn": "assistant", "data-testid": "conversation-turn-10" },
+      true,
+    );
+    expect(evaluateCompletionVisibility({ minTurnIndex: 9, turns: [current] })).toBe(true);
+    expect(evaluateCompletionVisibility({ minTurnIndex: 11, turns: [current] })).toBe(false);
+  });
+
   test("rejects controls whose assistant identity differs from the sample", () => {
     const oldTurn = new FakeTurn(
       { "data-turn": "assistant", "data-message-id": "old-message" },
