@@ -9,6 +9,7 @@
 ### Fixed
 
 - Browser: recognize Astra's `Pro`, `6 Pro`, and `6Pro` composer pills as effort controls for `Latest`, while still requiring the picker to verify the requested tier.
+- CLI: run Astra Pro browser consultations in the existing detached worker, preserving long reviews after the foreground CLI exits and supporting `--no-wait`.
 - Browser: make saved ChatGPT `--followup` sessions unarchive only their exact conversation before prompt preparation, fail closed if navigation resolves elsewhere, and keep the child conversation unarchived.
 - Azure: ignore generic base URLs during model metadata resolution as well as request dispatch, preventing OpenRouter catalog lookups with Azure credentials.
 - Browser: retain per-file attachment evidence through local/remote upload and send checks, including filename-less images; activate and stabilize the send target without replaying a dispatched prompt. Fixes #418. Thanks @hubofvalley!
