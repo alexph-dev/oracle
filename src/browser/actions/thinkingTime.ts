@@ -281,6 +281,9 @@ function buildThinkingTimeExpression(
   const targetIsGpt56ModelLiteral = JSON.stringify(
     /(?:^|[^0-9])5[._ -]6(?:[^0-9]|$)/i.test(desiredModel ?? ""),
   );
+  const targetIsLatestModelLiteral = JSON.stringify(
+    desiredModel?.trim().toLowerCase() === "latest",
+  );
 
   return `(async () => {
     ${buildClickDispatcher()}
@@ -291,6 +294,7 @@ function buildThinkingTimeExpression(
     const TARGET_LEVEL = ${targetLevelLiteral};
     const TARGET_MODEL_KIND = ${targetModelKindLiteral};
     const TARGET_IS_GPT56_MODEL = ${targetIsGpt56ModelLiteral};
+    const TARGET_IS_LATEST_MODEL = ${targetIsLatestModelLiteral};
 
     // Multilingual matchers: English level token + observed localized variants.
     const LEVEL_TOKENS = {
@@ -1064,17 +1068,39 @@ function buildThinkingTimeExpression(
         const thumb = slider?.querySelector?.('[role="slider"]');
         if (!control || !thumb || !isVisible(control)) return null;
         const levels = ['light', 'standard', 'extended', 'extra-high', 'pro'];
-        const labels = describedIds(control)
-          .map((id) => (document.getElementById?.(id)?.textContent ?? '').split(/[,，]/)[0].trim())
-          .filter((label) => levels.some((level) => TARGET_LEVEL_TOKENS[level].some((token) => normalize(token) === normalize(label))));
-        if (labels.length !== 1) return null;
-        const label = labels[0];
-        const index = levels.findIndex((level) => TARGET_LEVEL_TOKENS[level].some((token) => normalize(token) === normalize(label)));
+        // The selected label leads localized aria-describedby prose, while punctuation
+        // and ordinal grammar vary by locale. Match only that leading label and let
+        // the thumb's numeric ARIA state independently prove its position.
+        const readLeadingLevel = (description) => {
+          const value = (description ?? '').normalize('NFC').trim();
+          if (!value) return null;
+          const matches = levels.flatMap((level, index) => {
+            const token = [...TARGET_LEVEL_TOKENS[level]]
+              .sort((left, right) => right.length - left.length)
+              .find((candidate) => {
+                const normalizedCandidate = candidate.normalize('NFC');
+                const prefix = value.slice(0, normalizedCandidate.length);
+                if (normalize(prefix) !== normalize(normalizedCandidate)) return false;
+                // normalize() erases Unicode letters and marks; inspect the boundary intact.
+                const suffix = value.slice(prefix.length);
+                return !suffix || /^[\\s\\p{P}]/u.test(suffix);
+              });
+            return token
+              ? [{ level, index, label: value.slice(0, token.normalize('NFC').length) }]
+              : [];
+          });
+          return matches.length === 1 ? matches[0] : null;
+        };
+        const selections = describedIds(control)
+          .map((id) => readLeadingLevel(document.getElementById?.(id)?.textContent ?? ''))
+          .filter(Boolean);
+        if (selections.length !== 1) return null;
+        const { label, index, level } = selections[0];
         // This adapter owns the observed five-tier layout only. A different range
         // or contradictory announcement must not turn a numeric guess into proof.
         if (thumb.getAttribute('aria-valuemin') !== '0' || thumb.getAttribute('aria-valuemax') !== '4' ||
             thumb.getAttribute('aria-valuenow') !== String(index)) return null;
-        return { control, label, index, level: levels[index] };
+        return { control, label, index, level };
       };
       let current = resolve();
       const finish = (result) => { closeOpenMenus(); return result; };
@@ -1130,6 +1156,11 @@ function buildThinkingTimeExpression(
             (button.textContent ?? ''),
           );
           if (
+            // Latest is a version target: its Pro pill owns the effort picker.
+            // The selected tier is still verified from that picker's rows/slider.
+            (TARGET_IS_LATEST_MODEL &&
+              button.matches?.('button.__composer-pill') &&
+              /^(?:6\\s*)?pro$/.test(normalize(button.textContent ?? ''))) ||
             (TARGET_MODEL_KIND === 'pro' && hasToken(label, 'pro') && !hasToken(label, 'thinking')) ||
             (TARGET_MODEL_KIND === 'thinking' && hasToken(label, 'thinking') && !hasToken(label, 'pro')) ||
             (!TARGET_MODEL_KIND && hasToken(label, 'thinking')) ||
@@ -1220,6 +1251,7 @@ function buildThinkingTimeExpression(
       );
       const pillNamesEffortNotModel =
         TARGET_IS_GPT56_MODEL ||
+        TARGET_IS_LATEST_MODEL ||
         (pillIsBareEffortTier && Boolean(document.querySelector(INTELLIGENCE_MENU_SELECTOR)));
       const composerModelKind =
         TARGET_MODEL_KIND ||
