@@ -7,6 +7,7 @@ import { normalizeThinkingTimeLevel } from "../oracle/thinkingTime.js";
 import { CHATGPT_URL, DEFAULT_MODEL_STRATEGY, DEFAULT_MODEL_TARGET } from "../browser/constants.js";
 import { normalizeChatgptUrl } from "../browser/utils.js";
 import { parseDuration } from "../duration.js";
+import { resolveBrowserApprovalWait } from "../browser/config.js";
 import { normalizeBrowserModelStrategy } from "../browser/modelStrategy.js";
 import type {
   BrowserArchiveMode,
@@ -69,6 +70,7 @@ export interface BrowserFlagOptions {
   browserUrl?: string;
   browserTimeout?: string;
   browserInputTimeout?: string;
+  browserApprovalWait?: string;
   browserAttachmentTimeout?: string;
   browserRecheckDelay?: string;
   browserRecheckTimeout?: string;
@@ -287,6 +289,7 @@ export async function buildBrowserConfig(
           DEFAULT_BROWSER_INPUT_TIMEOUT_MS,
         )
       : undefined,
+    approvalWaitMs: resolveBrowserApprovalWait(options.browserApprovalWait),
     attachmentTimeoutMs: options.browserAttachmentTimeout
       ? parseBrowserDuration(
           options.browserAttachmentTimeout,
@@ -356,7 +359,10 @@ export async function buildBrowserConfig(
     remoteChrome,
     browserTabRef: options.browserTab ?? undefined,
     thinkingTime,
-    researchMode: options.browserResearch === "deep" ? "deep" : "off",
+    researchMode:
+      options.browserResearch === "deep" || options.browserResearch === "search"
+        ? options.browserResearch
+        : "off",
     archiveConversations: options.browserArchive,
   };
 }
@@ -459,13 +465,17 @@ export function resolveBrowserModelLabel(input: string | undefined, model: Model
     return mapModelToBrowserLabel(model);
   }
   const normalizedInput = trimmed.toLowerCase();
-  if (normalizedInput === model.toLowerCase()) {
+  if (
+    normalizedInput === model.toLowerCase() ||
+    (isGpt6Alias(normalizedInput) && (model === "gpt-6-astra" || model === "gpt-6-pro")) ||
+    (isGpt6ProAlias(normalizedInput) && model === "gpt-6-pro")
+  ) {
     return mapModelToBrowserLabel(model);
   }
   return trimmed;
 }
 
-function parseRemoteChromeTarget(raw: string): { host: string; port: number } {
+export function parseRemoteChromeTarget(raw: string): { host: string; port: number } {
   const target = raw.trim();
   if (!target) {
     throw new Error(

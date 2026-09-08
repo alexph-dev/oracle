@@ -21,7 +21,7 @@ import {
   connectToRemoteChromeTarget,
   listRemoteChromeTargets,
 } from "./chromeLifecycle.js";
-import { resolveBrowserConfig } from "./config.js";
+import { resolveBrowserApprovalWait, resolveBrowserConfig } from "./config.js";
 import { clearStaleChatGptConversationCookies, syncCookies } from "./cookies.js";
 import { CHATGPT_URL } from "./constants.js";
 import {
@@ -46,6 +46,7 @@ import {
 } from "./reattachHelpers.js";
 import { waitForDeepResearchCompletion } from "./actions/deepResearch.js";
 import { CHROME_COOKIE_SYNC_WARNING, shouldSyncBrowserCookies } from "./policies.js";
+import type { BrowserRecoveryCapture } from "./recoveryTarget.js";
 
 export interface ReattachDeps {
   listTargets?: () => Promise<TargetInfoLite[]>;
@@ -67,6 +68,7 @@ export interface ReattachDeps {
 export interface ReattachResult {
   answerText: string;
   answerMarkdown: string;
+  captureTarget?: BrowserRecoveryCapture;
 }
 
 export async function resumeBrowserSession(
@@ -97,6 +99,7 @@ export async function resumeBrowserSession(
     const port =
       liveRuntime.chromePort ?? inferPortFromBrowserWSEndpoint(liveRuntime.chromeBrowserWSEndpoint);
     const browserWSEndpoint = liveRuntime.chromeBrowserWSEndpoint ?? undefined;
+    const approvalWaitMs = resolveBrowserApprovalWait(config?.approvalWaitMs);
     const listTargets =
       deps.listTargets ??
       (async () =>
@@ -104,6 +107,8 @@ export async function resumeBrowserSession(
           host,
           port: port ?? 9222,
           browserWSEndpoint,
+          approvalWaitMs,
+          logger,
         })) as TargetInfoLite[]);
     const targetList = (await listTargets()) as TargetInfoLite[];
     const target = pickTarget(targetList, liveRuntime);
@@ -113,6 +118,7 @@ export async function resumeBrowserSession(
             browserWSEndpoint,
             targetId: target?.targetId ?? target?.id,
             closeTargetOnDispose: false,
+            approvalWaitMs,
           })
         : await (async () => {
             const client = (await (
@@ -136,6 +142,24 @@ export async function resumeBrowserSession(
 
     const client: ChromeClient = connection.client;
     const { Runtime, DOM, Page } = client;
+    const captureIdentity = async (): Promise<BrowserRecoveryCapture | undefined> => {
+      const targetId = target?.targetId ?? target?.id;
+      if (!targetId || !port) return undefined;
+      const { result } = await withTimeout(
+        Runtime.evaluate({ expression: "location.href", returnByValue: true }),
+        2_000,
+        "Recovery target identity unavailable",
+      );
+      return {
+        host,
+        port,
+        targetId,
+        browserWSEndpoint,
+        conversationId: extractConversationIdFromUrl(
+          typeof result?.value === "string" ? result.value : "",
+        ),
+      };
+    };
     if (Runtime?.enable) {
       await Runtime.enable();
     }
@@ -208,10 +232,12 @@ export async function resumeBrowserSession(
         timeoutMs + 5_000,
         "Reattach Deep Research response timed out",
       );
+      const captureTarget = await captureIdentity().catch(() => undefined);
       await closeAttached();
       return {
         answerText: researchResult.text,
         answerMarkdown: researchResult.text,
+        captureTarget,
       };
     }
     const promptEcho = buildPromptEchoMatcher(deps.promptPreview);
@@ -236,8 +262,13 @@ export async function resumeBrowserSession(
       )) ?? recovered.text;
     const aligned = alignPromptEchoMarkdown(recovered.text, markdown, promptEcho, logger);
 
+    const captureTarget = await captureIdentity().catch(() => undefined);
     await closeAttached();
-    return { answerText: aligned.answerText, answerMarkdown: aligned.answerMarkdown };
+    return {
+      answerText: aligned.answerText,
+      answerMarkdown: aligned.answerMarkdown,
+      captureTarget,
+    };
   } catch (error) {
     await closeAttached();
     const message = error instanceof Error ? error.message : String(error);

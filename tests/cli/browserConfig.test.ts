@@ -76,7 +76,6 @@ describe("buildBrowserConfig", () => {
     const sol = await buildBrowserConfig({ model: "gpt-5.6-sol" });
     expect(sol.desiredModel).toBe("GPT-5.6 Sol");
   });
-
   test.each(["gpt-6", "gpt-6-astra", "latest"])(
     "maps GPT-6 alias %s to the Latest picker target without a Pro default",
     async (model) => {
@@ -644,6 +643,7 @@ describe("GPT-6 aliases", () => {
     }
     expect(isGpt6ProAlias("gpt-6-pro")).toBe(true);
     expect(isGpt6ProAlias("GPT-6 Pro")).toBe(true);
+    expect(isGpt6ProAlias("pro")).toBe(false);
     expect(isGpt6ProAlias("gpt-6")).toBe(false);
     expect(isGpt6ProAlias("gpt-6-astra")).toBe(false);
     expect(isGpt6ProAlias("latest")).toBe(false);

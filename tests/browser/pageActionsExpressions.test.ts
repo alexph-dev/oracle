@@ -7,6 +7,7 @@ import {
   buildMarkdownFallbackExtractorForTest,
   buildCopyExpressionForTest,
   buildUserTurnAttachmentExpressionForTest,
+  isRetryAssistantUiErrorText,
 } from "../../src/browser/pageActions.ts";
 import {
   CONVERSATION_TURN_CONTAINER_SELECTOR,
@@ -15,6 +16,14 @@ import {
 } from "../../src/browser/constants.ts";
 
 describe("browser automation expressions", () => {
+  test("classifies only a failed assistant turn with a visible Retry control", () => {
+    expect(isRetryAssistantUiErrorText("Something went wrong.", true)).toBe(true);
+    expect(isRetryAssistantUiErrorText("Something went wrong.", false)).toBe(false);
+    expect(isRetryAssistantUiErrorText("Retry the calculation with another input.", true)).toBe(
+      false,
+    );
+  });
+
   test("assistant extractor references constants", () => {
     const expression = buildAssistantExtractorForTest("capture");
     expect(expression).toContain(JSON.stringify(CONVERSATION_TURN_SELECTOR));
@@ -29,9 +38,20 @@ describe("browser automation expressions", () => {
     expect(expression).toContain("thought for");
   });
 
-  test.each([0, 6, 100])(
-    "assistant capture retains the turn boundary at offset %i",
-    async (offset) => {
+  test.each(
+    [0, 6, 100].flatMap((offset) => [
+      { offset, failed: false },
+      { offset, failed: true },
+    ]),
+  )(
+    "assistant capture retains the turn boundary at offset $offset (failed=$failed)",
+    async ({ offset, failed }) => {
+      const answer = failed ? "Something went wrong." : "old answer";
+      const expected = {
+        text: answer,
+        turnIndex: offset + 1,
+        ...(failed ? { uiError: "temporary_unavailable" } : {}),
+      };
       class FakeElement {
         readonly dataset: Record<string, string> = {};
 
@@ -68,16 +88,19 @@ describe("browser automation expressions", () => {
           return null;
         }
 
-        querySelectorAll(): FakeElement[] {
-          return [];
+        querySelectorAll(selector: string): FakeElement[] {
+          return selector === 'button, [role="button"]'
+            ? this.children.filter((child) => child.getAttribute("role") === "button")
+            : [];
+        }
+
+        getBoundingClientRect() {
+          return { width: 80, height: 24, top: 0, left: 0, right: 80, bottom: 24 };
         }
       }
 
       const nestedUser = new FakeElement({ "data-message-author-role": "user" }, "old prompt");
-      const nestedAssistant = new FakeElement(
-        { "data-message-author-role": "assistant" },
-        "old answer",
-      );
+      const nestedAssistant = new FakeElement({ "data-message-author-role": "assistant" }, answer);
       const userTurn = new FakeElement(
         { "data-testid": `conversation-turn-${offset}` },
         "old prompt",
@@ -85,8 +108,8 @@ describe("browser automation expressions", () => {
       );
       const assistantTurn = new FakeElement(
         { "data-testid": `conversation-turn-${offset + 1}` },
-        "old answer",
-        [nestedAssistant],
+        answer,
+        [nestedAssistant, ...(failed ? [new FakeElement({ role: "button" }, "Retry")] : [])],
       );
       const document = {
         querySelector: () => null,
@@ -98,29 +121,33 @@ describe("browser automation expressions", () => {
           return [];
         },
       };
+      const window = {
+        innerHeight: 900,
+        innerWidth: 1200,
+        getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+      };
       const expression = buildAssistantExtractorForTest("capture");
       const result = Function(
         "document",
         "HTMLElement",
+        "window",
         `${expression}; return capture();`,
-      )(document, FakeElement) as { text?: string; turnIndex?: number } | null;
+      )(document, FakeElement, window) as { text?: string; turnIndex?: number } | null;
 
-      expect(result).toMatchObject({ text: "old answer", turnIndex: offset + 1 });
+      expect(result).toMatchObject(expected);
       const runtime = {
         evaluate: async ({ expression }: { expression: string }) => ({
           result: {
             value: Function(
               "document",
               "HTMLElement",
+              "window",
               `return ${expression};`,
-            )(document, FakeElement),
+            )(document, FakeElement, window),
           },
         }),
       };
-      expect(await readAssistantSnapshot(runtime as never, offset + 1)).toMatchObject({
-        text: "old answer",
-        turnIndex: offset + 1,
-      });
+      expect(await readAssistantSnapshot(runtime as never, offset + 1)).toMatchObject(expected);
       expect(await readAssistantSnapshot(runtime as never, offset + 2)).toBeNull();
     },
   );
