@@ -13,7 +13,14 @@ packet, CLI execution, continuation, and result verification.
 
 - Oracle means `GPT-6 Astra` through `gpt-6-pro`, selecting ChatGPT's `Latest`
   model with the separate `Pro` effort.
-- The canonical transport is the subscription-backed ChatGPT browser route.
+- Run the standalone Oracle CLI through its configured dedicated ChatGPT browser
+  profile (`browser.manualLogin` / `browser.manualLoginProfileDir` in
+  `~/.oracle/config.json`). Oracle owns launching and reusing that signed-in
+  browser; general personal-browser routing does not replace this route.
+- For new reviews, use the command below without `--browser-attach-running` or
+  `--remote-chrome` overrides unless Alex explicitly requests a different browser.
+  If the dedicated profile is unavailable or logged out, recover that profile or
+  report its specific blocker; do not switch to Alex's personal Brave session.
 - A request naming another model or reviewer uses its direct route outside
   Oracle.
 - A paid API run is a separate exception. Run it only after Alex explicitly
@@ -89,6 +96,9 @@ When material evidence arrives after the review starts:
 
 Start a new session only when continuation is technically unavailable or Alex
 explicitly requests an independent blind review.
+
+Continue existing reviews in their recorded browser and conversation; the
+dedicated-profile default applies to new reviews, not migrations of active ones.
 
 If a run detaches or times out, inspect and reattach to the stored session with
 `oracle status` and `oracle session <id> --render`. Do not start a duplicate.
