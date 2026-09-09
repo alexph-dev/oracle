@@ -15,6 +15,7 @@ import type { BrowserLogger, ResolvedBrowserConfig, ChromeClient } from "./types
 import { cleanupStaleProfileState } from "./profileState.js";
 import { delay } from "./utils.js";
 import { isWsl, resolveWslChromeLaunchRoute } from "./wslHost.js";
+import { startLocalBrowserApproval } from "./localApproval.js";
 
 export async function launchChrome(
   config: ResolvedBrowserConfig,
@@ -696,6 +697,7 @@ async function connectToBrowserWebSocket(
       const remainingMs = Math.max(1, deadline - Date.now());
       let timeout: ReturnType<typeof setTimeout> | undefined;
       let expired = false;
+      let stopLocalApproval = () => {};
       try {
         const connecting = (
           CDP({ target: browserWSEndpoint, local: true }) as Promise<ChromeClient>
@@ -704,6 +706,7 @@ async function connectToBrowserWebSocket(
           if (expired) await client.close().catch(() => undefined);
           return client;
         });
+        stopLocalApproval = startLocalBrowserApproval(browserWSEndpoint, logger);
         return await Promise.race([
           connecting,
           new Promise<never>((_, reject) => {
@@ -725,6 +728,7 @@ async function connectToBrowserWebSocket(
         }
         lastApprovalError = error;
       } finally {
+        stopLocalApproval();
         clearTimeout(timeout);
       }
       await delay(Math.min(500, Math.max(0, deadline - Date.now())));

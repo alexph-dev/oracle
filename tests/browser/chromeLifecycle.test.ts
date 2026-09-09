@@ -7,6 +7,8 @@ const cdpNewMock = vi.fn();
 const cdpCloseMock = vi.fn();
 const cdpListMock = vi.fn();
 const chromeLaunchMock = vi.fn();
+const stopLocalApprovalMock = vi.fn();
+const startLocalApprovalMock = vi.fn(() => stopLocalApprovalMock);
 const cdpMock = Object.assign(vi.fn(), {
   // biome-ignore lint/style/useNamingConvention: CDP API uses capitalized members.
   New: cdpNewMock,
@@ -17,6 +19,14 @@ const cdpMock = Object.assign(vi.fn(), {
 });
 
 vi.mock("chrome-remote-interface", () => ({ default: cdpMock }));
+vi.mock("../../src/browser/localApproval.js", () => ({
+  startLocalBrowserApproval: startLocalApprovalMock,
+}));
+
+beforeEach(() => {
+  startLocalApprovalMock.mockClear();
+  stopLocalApprovalMock.mockClear();
+});
 
 vi.mock("chrome-launcher", async (importOriginal) => {
   const original = await importOriginal<typeof import("chrome-launcher")>();
@@ -830,6 +840,11 @@ describe("closeBlankChromeTabs", () => {
       "[browser] Waiting for Chrome remote debugging approval for 127.0.0.1:9222...",
     );
     expect(connection.targetId).toBe("target-10");
+    expect(startLocalApprovalMock).toHaveBeenCalledWith(
+      "ws://127.0.0.1:9222/devtools/browser/abc",
+      logger,
+    );
+    expect(stopLocalApprovalMock).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -855,6 +870,7 @@ describe("closeBlankChromeTabs", () => {
     await assertion;
 
     expect(cdpMock).toHaveBeenCalledTimes(1);
+    expect(stopLocalApprovalMock).toHaveBeenCalledOnce();
     expect(logger).toHaveBeenCalledWith(
       "[browser] Waiting for Chrome remote debugging approval for 127.0.0.1:9222...",
     );
