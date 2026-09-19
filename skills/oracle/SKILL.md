@@ -14,9 +14,12 @@ packet, CLI execution, continuation, and result verification.
 - Oracle means `GPT-6 Astra` through `gpt-6-pro`, selecting ChatGPT's `Latest`
   model with the separate `Pro` effort.
 - Run the standalone Oracle CLI through its configured dedicated ChatGPT browser
-  profile (`browser.manualLogin` / `browser.manualLoginProfileDir` in
-  `~/.oracle/config.json`). Oracle owns launching and reusing that signed-in
-  browser; general personal-browser routing does not replace this route.
+  identity: `browser.manualLoginProfileDir=~/.oracle/browser-profile` in
+  `~/.oracle/config.json` plus the CLI-enforced `Default` Chrome subprofile.
+  Oracle owns launching and reusing that signed-in root plus subprofile; window
+  count is not profile identity. For a new live launch, verify session/runtime
+  metadata resolves that root and the Chrome process includes both
+  `--user-data-dir` and `--profile-directory=Default`.
 - For new reviews, use the command below without `--browser-attach-running` or
   `--remote-chrome` overrides unless Alex explicitly requests a different browser.
   If the dedicated profile is unavailable or logged out, recover that profile or

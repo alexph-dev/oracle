@@ -17,6 +17,8 @@ import { delay } from "./utils.js";
 import { isWsl, resolveWslChromeLaunchRoute } from "./wslHost.js";
 import { startLocalBrowserApproval } from "./localApproval.js";
 
+export const DEFAULT_MANUAL_LOGIN_CHROME_PROFILE = "Default";
+
 export async function launchChrome(
   config: ResolvedBrowserConfig,
   userDataDir: string,
@@ -26,8 +28,20 @@ export async function launchChrome(
   const debugPort = config.debugPort ?? parseDebugPortEnv();
   const usingCopiedProfile = Boolean(config.copyProfileSource);
   const detachSharedChrome = shouldDetachSharedChrome(config);
-  const launchedProfileDirectory =
-    usingCopiedProfile && config.chromeProfile ? config.chromeProfile : "Default";
+  if (
+    config.manualLogin &&
+    debugPort &&
+    (await isTcpEndpointReachable(connectHost ?? "127.0.0.1", debugPort))
+  ) {
+    throw new Error(
+      `Refusing to launch the canonical manual-login profile on occupied DevTools port ${debugPort}; reuse must verify the existing browser identity first.`,
+    );
+  }
+  const launchedProfileDirectory = config.manualLogin
+    ? DEFAULT_MANUAL_LOGIN_CHROME_PROFILE
+    : usingCopiedProfile && config.chromeProfile
+      ? config.chromeProfile
+      : "Default";
   await prepareChromeWindowStateForHiddenLaunch({
     config,
     userDataDir,
@@ -39,13 +53,16 @@ export async function launchChrome(
     debugBindAddress,
     config.hideWindow ?? false,
   );
+  // Persistent and copied user-data dirs can contain multiple Chrome
+  // subprofiles. Pin the resolved one instead of inheriting Local State's
+  // last-used profile.
+  if (config.manualLogin || (usingCopiedProfile && config.chromeProfile)) {
+    chromeFlags.push(`--profile-directory=${launchedProfileDirectory}`);
+  }
   // copy-profile reuses a copied signed-in profile whose cookies are
   // Keychain-encrypted, so it must launch with the real Keychain (not mocked):
   // strip the keychain-mocking flags from both chrome-launcher's defaults and
   // Oracle's set, and ignore the defaults so they aren't re-added.
-  if (usingCopiedProfile && config.chromeProfile) {
-    chromeFlags.push(`--profile-directory=${config.chromeProfile}`);
-  }
   const launchOptions = resolveChromeLaunchOptions(chromeFlags, usingCopiedProfile);
   const launcher = usePatchedLauncher
     ? await launchWithCustomHost({
@@ -77,6 +94,22 @@ export async function launchChrome(
   return Object.assign(launcher, { host: connectHost ?? "127.0.0.1" }) as LaunchedChrome & {
     host?: string;
   };
+}
+
+async function isTcpEndpointReachable(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host, port });
+    let settled = false;
+    const finish = (reachable: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(reachable);
+    };
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+    socket.setTimeout(500, () => finish(false));
+  });
 }
 
 function shouldDetachSharedChrome(

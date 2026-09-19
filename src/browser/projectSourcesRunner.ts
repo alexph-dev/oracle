@@ -9,6 +9,7 @@ import {
   positionChromeWindowOffscreen,
   positionChromeWindowOnscreen,
   registerTerminationHooks,
+  DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
 } from "./chromeLifecycle.js";
 import { resolveBrowserConfig } from "./config.js";
 import { clearStaleChatGptConversationCookies, syncCookies } from "./cookies.js";
@@ -28,7 +29,9 @@ import {
   shouldCleanupManualLoginProfileState,
   terminateRecordedChromeForProfile,
   verifyDevToolsReachable,
+  verifyChromeProfileIdentity,
   writeChromePid,
+  writeChromeProfileIdentity,
   writeDevToolsActivePort,
   type ProfileRunLock,
 } from "./profileState.js";
@@ -519,6 +522,7 @@ async function acquireManualLoginChromeForProjectSources(
   try {
     const reusedChrome = await maybeReuseProjectSourcesChrome(userDataDir, logger, {
       waitForPortMs: config.reuseChromeWaitMs,
+      expectedProfileDirectory: DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
     });
     const chrome =
       reusedChrome ??
@@ -534,6 +538,11 @@ async function acquireManualLoginChromeForProjectSources(
       await writeDevToolsActivePort(userDataDir, chrome.port);
       if (!reusedChrome && chrome.pid) {
         await writeChromePid(userDataDir, chrome.pid);
+        await writeChromeProfileIdentity(
+          userDataDir,
+          chrome.pid,
+          DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
+        );
       }
     }
     return { chrome, reusedChrome };
@@ -545,7 +554,12 @@ async function acquireManualLoginChromeForProjectSources(
 async function maybeReuseProjectSourcesChrome(
   userDataDir: string,
   logger: BrowserLogger,
-  options: { waitForPortMs?: number; probe?: typeof verifyDevToolsReachable } = {},
+  options: {
+    waitForPortMs?: number;
+    expectedProfileDirectory?: string;
+    probe?: typeof verifyDevToolsReachable;
+    findRunning?: typeof findRunningChromeDebugTargetForProfile;
+  } = {},
 ): Promise<LaunchedChrome | null> {
   const waitForPortMs = Math.max(0, options.waitForPortMs ?? 0);
   let port = await readDevToolsPort(userDataDir);
@@ -558,8 +572,10 @@ async function maybeReuseProjectSourcesChrome(
     }
   }
   let pid = await readChromePid(userDataDir);
+  const discovered = await (options.findRunning ?? findRunningChromeDebugTargetForProfile)(
+    userDataDir,
+  );
   if (!port) {
-    const discovered = await findRunningChromeDebugTargetForProfile(userDataDir);
     if (!discovered) {
       if (pid) {
         logger(
@@ -581,6 +597,12 @@ async function maybeReuseProjectSourcesChrome(
       });
       return null;
     }
+    await assertReusableProjectSourcesProfileIdentity({
+      userDataDir,
+      expectedProfileDirectory: options.expectedProfileDirectory,
+      pid: discovered.pid,
+      discovered,
+    });
     await writeDevToolsActivePort(userDataDir, discovered.port);
     await writeChromePid(userDataDir, discovered.pid);
     port = discovered.port;
@@ -598,6 +620,12 @@ async function maybeReuseProjectSourcesChrome(
     await cleanupStaleProfileState(userDataDir, logger, { lockRemovalMode: "if_oracle_pid_dead" });
     return null;
   }
+  await assertReusableProjectSourcesProfileIdentity({
+    userDataDir,
+    expectedProfileDirectory: options.expectedProfileDirectory,
+    pid,
+    discovered,
+  });
   logger(`Reusing running Chrome on port ${port} with profile ${userDataDir}`);
   return {
     port,
@@ -607,10 +635,39 @@ async function maybeReuseProjectSourcesChrome(
   } as unknown as LaunchedChrome;
 }
 
+async function assertReusableProjectSourcesProfileIdentity({
+  userDataDir,
+  expectedProfileDirectory,
+  pid,
+  discovered,
+}: {
+  userDataDir: string;
+  expectedProfileDirectory?: string;
+  pid: number | null;
+  discovered: Awaited<ReturnType<typeof findRunningChromeDebugTargetForProfile>>;
+}): Promise<void> {
+  if (!expectedProfileDirectory) return;
+  const identity = await verifyChromeProfileIdentity({
+    userDataDir,
+    expectedProfileDirectory,
+    pid,
+    discovered,
+  });
+  if (identity.ok) return;
+  throw new Error(
+    `Running Chrome for ${userDataDir} has unverified profile identity (${identity.reason}); expected ${expectedProfileDirectory}. Close that Oracle Chrome after active work finishes, then retry.`,
+  );
+}
+
 export async function maybeReuseProjectSourcesChromeForTest(
   userDataDir: string,
   logger: BrowserLogger,
-  options: { waitForPortMs?: number; probe?: typeof verifyDevToolsReachable } = {},
+  options: {
+    waitForPortMs?: number;
+    expectedProfileDirectory?: string;
+    probe?: typeof verifyDevToolsReachable;
+    findRunning?: typeof findRunningChromeDebugTargetForProfile;
+  } = {},
 ): Promise<LaunchedChrome | null> {
   return maybeReuseProjectSourcesChrome(userDataDir, logger, options);
 }

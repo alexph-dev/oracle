@@ -14,6 +14,7 @@ const DEVTOOLS_ACTIVE_PORT_RELATIVE_PATHS = [
 ] as const;
 
 const CHROME_PID_FILENAME = "chrome.pid";
+const CHROME_PROFILE_IDENTITY_FILENAME = "chrome-profile-identity.json";
 const ORACLE_PROFILE_LOCK_FILENAME = "oracle-automation.lock";
 
 const execFileAsync = promisify(execFile);
@@ -76,9 +77,93 @@ export async function writeChromePid(userDataDir: string, pid: number): Promise<
   }
 }
 
+interface ChromeProfileIdentity {
+  version: 1;
+  pid: number;
+  profileDirectory: string;
+}
+
+export async function writeChromeProfileIdentity(
+  userDataDir: string,
+  pid: number,
+  profileDirectory: string,
+): Promise<void> {
+  if (!Number.isFinite(pid) || pid <= 0 || !profileDirectory.trim()) return;
+  const identityPath = path.join(userDataDir, CHROME_PROFILE_IDENTITY_FILENAME);
+  const identity: ChromeProfileIdentity = {
+    version: 1,
+    pid: Math.trunc(pid),
+    profileDirectory,
+  };
+  await mkdir(path.dirname(identityPath), { recursive: true });
+  await writeFile(identityPath, JSON.stringify(identity), "utf8");
+}
+
+async function readChromeProfileIdentity(
+  userDataDir: string,
+): Promise<ChromeProfileIdentity | null> {
+  try {
+    const raw = await readFile(path.join(userDataDir, CHROME_PROFILE_IDENTITY_FILENAME), "utf8");
+    const parsed = JSON.parse(raw) as Partial<ChromeProfileIdentity>;
+    if (
+      parsed.version !== 1 ||
+      !Number.isFinite(parsed.pid) ||
+      (parsed.pid ?? 0) <= 0 ||
+      typeof parsed.profileDirectory !== "string" ||
+      !parsed.profileDirectory.trim()
+    ) {
+      return null;
+    }
+    return parsed as ChromeProfileIdentity;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyChromeProfileIdentity({
+  userDataDir,
+  expectedProfileDirectory,
+  pid,
+  discovered,
+}: {
+  userDataDir: string;
+  expectedProfileDirectory: string;
+  pid: number | null;
+  discovered: RunningChromeDebugTarget | null;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const effectivePid = discovered?.pid ?? pid;
+  if (!effectivePid || !isProcessAlive(effectivePid)) {
+    return { ok: false, reason: "running Chrome pid is unavailable" };
+  }
+  const identity = await readChromeProfileIdentity(userDataDir);
+  if (!identity) {
+    return { ok: false, reason: "Oracle profile identity marker is missing" };
+  }
+  if (identity.pid !== effectivePid) {
+    return {
+      ok: false,
+      reason: `identity marker pid ${identity.pid} does not match Chrome pid ${effectivePid}`,
+    };
+  }
+  if (identity.profileDirectory !== expectedProfileDirectory) {
+    return {
+      ok: false,
+      reason: `identity marker names ${identity.profileDirectory}`,
+    };
+  }
+  if (discovered && discovered.profileDirectory !== expectedProfileDirectory) {
+    return {
+      ok: false,
+      reason: `process command names ${discovered.profileDirectory ?? "(unspecified)"}`,
+    };
+  }
+  return { ok: true };
+}
+
 export interface RunningChromeDebugTarget {
   pid: number;
   port: number;
+  profileDirectory: string | null;
 }
 
 export async function findRunningChromeDebugTargetForProfile(
@@ -114,9 +199,20 @@ function findChromeDebugTargetForProfileFromProcessList(
     const portMatch = command.match(/--remote-debugging-port(?:=|\s+)(\d+)/);
     const port = Number.parseInt(portMatch?.[1] ?? "", 10);
     if (!Number.isFinite(port) || port <= 0) continue;
-    return { pid, port };
+    return { pid, port, profileDirectory: readChromeProfileDirectory(command) };
   }
   return null;
+}
+
+function readChromeProfileDirectory(command: string): string | null {
+  const matches = [
+    ...command.matchAll(
+      /(?:^|\s)(?:"--profile-directory=([^"]*)"|--profile-directory(?:=|\s+)(?:"([^"]*)"|'([^']*)'|([^\r\n]+?)(?=\s+(?:"?--|about:blank(?:\s|$))|\s*$)))/giu,
+    ),
+  ];
+  if (matches.length !== 1) return null;
+  const match = matches[0]!;
+  return match[1] ?? match[2] ?? match[3] ?? match[4] ?? null;
 }
 
 export function findChromeDebugTargetForProfileFromProcessListForTest(
@@ -476,6 +572,9 @@ export async function cleanupStaleProfileState(
       // ignore cleanup errors
     }
   }
+  await rm(path.join(userDataDir, CHROME_PROFILE_IDENTITY_FILENAME), { force: true }).catch(
+    () => undefined,
+  );
 
   const lockRemovalMode = options.lockRemovalMode ?? "never";
   if (lockRemovalMode === "never") {

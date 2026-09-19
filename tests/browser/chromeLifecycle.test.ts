@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import net from "node:net";
 
 const cdpNewMock = vi.fn();
 const cdpCloseMock = vi.fn();
@@ -174,6 +175,63 @@ describe("copied-profile launch flags", () => {
 describe("hidden-window launch flags", () => {
   beforeEach(() => {
     chromeLaunchMock.mockReset();
+  });
+
+  test.each([
+    [undefined, "Default"],
+    ["/tmp/cookie-source/Profile 7", "Default"],
+  ])(
+    "pins a persistent manual-login launch to Chrome profile %s",
+    async (configuredProfile, expectedProfile) => {
+      const { launchChrome } = await import("../../src/browser/chromeLifecycle.js");
+      const { resolveBrowserConfig } = await import("../../src/browser/config.js");
+      const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-manual-profile-"));
+      chromeLaunchMock.mockResolvedValue({ pid: 1234, port: 9222, kill: vi.fn() });
+
+      try {
+        await launchChrome(
+          resolveBrowserConfig({
+            chromeProfile: configuredProfile,
+            manualLogin: true,
+            manualLoginProfileDir: userDataDir,
+          }),
+          userDataDir,
+          vi.fn() as never,
+        );
+
+        expect(chromeLaunchMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            chromeFlags: expect.arrayContaining([`--profile-directory=${expectedProfile}`]),
+          }),
+        );
+      } finally {
+        await rm(userDataDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("refuses a manual-login launch on an occupied fixed DevTools port", async () => {
+    const { launchChrome } = await import("../../src/browser/chromeLifecycle.js");
+    const { resolveBrowserConfig } = await import("../../src/browser/config.js");
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected TCP server address");
+
+    try {
+      await expect(
+        launchChrome(
+          resolveBrowserConfig({ manualLogin: true, debugPort: address.port }),
+          "/tmp/oracle-manual-profile",
+          vi.fn() as never,
+        ),
+      ).rejects.toThrow(/occupied DevTools port/u);
+      expect(chromeLaunchMock).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
   });
 
   test("keeps macOS Chrome rendered in an off-screen window", async () => {

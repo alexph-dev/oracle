@@ -4,6 +4,7 @@
 
 ### Local integration fixes
 
+- Browser: pin persistent manual-login launches and shared-process reuse to the `Default` Chrome subprofile, so another subprofile in the same user-data directory cannot silently take over a review.
 - Browser: reuse Browser Harness's endpoint-scoped macOS approval helper while a local browser handshake is pending; stop the helper and its native child on completion, error, or timeout.
 - Browser: retain ChatGPT's stable turn positions when older messages leave the DOM, so long follow-ups finish and save their answers instead of waiting until timeout; use the same boundary for prompt confirmation, recovery, artifacts, and Retry errors.
 - Browser: honor the current model and effort when continuing a saved conversation instead of silently restoring its parent model; verify model selection on resumed local and remote browser runs.
