@@ -45,8 +45,19 @@ import {
 import { copyToClipboard } from "../src/cli/clipboard.js";
 import { isGpt6ProAlias } from "../src/cli/browserConfig.js";
 import { buildMarkdownBundle } from "../src/cli/markdownBundle.js";
-import { shouldDetachSession, stopDetachedWorker } from "../src/cli/detach.js";
-import { launchDetachedSession } from "../src/cli/detachedSession.js";
+import {
+  detachedCancellationExitCode,
+  shouldDetachSession,
+  shouldExitAfterTopLevelSigint,
+  stopDetachedWorker,
+} from "../src/cli/detach.js";
+import {
+  clearDetachedSessionCancellation,
+  detachedSessionCancellationPath,
+  launchDetachedSession,
+  requestDetachedSessionCancellation,
+  waitForDetachedSessionCancellation,
+} from "../src/cli/detachedSession.js";
 import { applyHiddenAliases } from "../src/cli/hiddenAliases.js";
 import type { BrowserSessionRunnerDeps } from "../src/browser/sessionRunner.js";
 import { isMediaFile } from "../src/browser/prompt.js";
@@ -57,7 +68,7 @@ import { formatRenderedMarkdown } from "../src/cli/renderOutput.js";
 import { resolveRenderFlag, resolveRenderPlain } from "../src/cli/renderFlags.js";
 import { resolveGeminiModelId } from "../src/oracle/geminiModels.js";
 import type { StatusOptions } from "../src/cli/sessionCommand.js";
-import { isErrorLogged } from "../src/cli/errorUtils.js";
+import { formatCliError, isErrorLogged } from "../src/cli/errorUtils.js";
 import { resolveOutputPath } from "../src/cli/writeOutputPath.js";
 import { getCliVersion } from "../src/version.js";
 import {
@@ -80,6 +91,7 @@ import {
   isTraceValueFlag,
 } from "../src/cli/perfTrace.js";
 import { resolveBrowserFollowupReference } from "../src/cli/followup.js";
+import { BrowserRunCancelledError } from "../src/oracle/errors.js";
 
 interface CliOptions extends OptionValues {
   prompt?: string;
@@ -148,6 +160,7 @@ interface CliOptions extends OptionValues {
   browserManualLoginProfileDir?: string;
   copyProfile?: string;
   browserThinkingTime?: "light" | "standard" | "extended" | "extra-high" | "pro" | "heavy";
+  browserCaptureProviderNative?: boolean;
   browserResearch?: "off" | "search" | "deep";
   browserFollowUp?: string[];
   browserAllowCookieErrors?: boolean;
@@ -824,6 +837,11 @@ program
       "Browser research mode: search activates Web Search; deep activates Deep Research.",
     ).choices(["off", "search", "deep"]),
   )
+  .option(
+    "--browser-capture-provider-native",
+    "Save ChatGPT’s full conversation record and independent text digests as private session artifacts (opt-in; includes prior turns).",
+  )
+  .option("--no-browser-capture-provider-native", "Disable provider-native evidence capture.")
   .addOption(
     new Option(
       "--browser-archive <mode>",
@@ -1357,7 +1375,7 @@ program
   .option("--remote-host <host:port>", "Delegate browser runs to a remote `oracle serve` instance.")
   .option("--remote-token <token>", "Access token for the remote `oracle serve` instance.")
   .action(async (sessionId: string, _options: RestartCommandOptions, cmd: Command) => {
-    const restartOptions = cmd.opts<RestartCommandOptions>();
+    const restartOptions = cmd.optsWithGlobals<RestartCommandOptions>();
     await restartSession(sessionId, restartOptions);
   });
 
@@ -1430,6 +1448,11 @@ function buildRunOptions(
     browserBundleFiles: overrides.browserBundleFiles ?? options.browserBundleFiles ?? false,
     browserBundleFormat: overrides.browserBundleFormat ?? options.browserBundleFormat ?? "auto",
     generateImage: overrides.generateImage ?? options.generateImage,
+    youtube: overrides.youtube ?? options.youtube,
+    editImage: overrides.editImage ?? options.editImage,
+    aspectRatio: overrides.aspectRatio ?? options.aspect,
+    geminiShowThoughts: overrides.geminiShowThoughts ?? options.geminiShowThoughts,
+    geminiAllowModelFallback: overrides.geminiAllowModelFallback ?? options.geminiFallback,
     outputPath: overrides.outputPath ?? options.output,
     browserFollowUps: overrides.browserFollowUps ?? options.browserFollowUp ?? [],
     background: overrides.background ?? undefined,
@@ -1734,6 +1757,11 @@ function buildRunOptionsFromMetadata(metadata: SessionMetadata): RunOracleOption
     browserBundleFiles: stored.browserBundleFiles,
     browserBundleFormat: stored.browserBundleFormat,
     generateImage: stored.generateImage,
+    youtube: stored.youtube,
+    editImage: stored.editImage,
+    aspectRatio: stored.aspectRatio,
+    geminiShowThoughts: stored.geminiShowThoughts,
+    geminiAllowModelFallback: stored.geminiAllowModelFallback,
     outputPath: stored.outputPath,
     browserFollowUps: stored.browserFollowUps,
     background: stored.background,
@@ -2226,19 +2254,22 @@ async function runRootCommand(options: CliOptions): Promise<void> {
         options.browserModelStrategy ??
         (!hasModelPreference ? browserFollowup?.browserConfig.modelStrategy : undefined),
     });
-    if (browserFollowup) {
-      // Keep the conversation and signed-in profile, but resolve this turn's
-      // model and effort from the current request instead of freezing its parent.
-      return {
-        ...browserFollowup.browserConfig,
-        desiredModel: config.desiredModel,
-        thinkingTime: config.thinkingTime,
-        modelStrategy: config.modelStrategy,
-      };
-    }
-    return resolvedOptions.browserResumeConversationUrl
-      ? { ...config, resumeConversationUrl: resolvedOptions.browserResumeConversationUrl }
+    config.modelIsImplicitDefault =
+      optionUsesDefault("model") && !userConfig.model && !options.browserModelLabel;
+    const resolvedConfig = browserFollowup
+      ? {
+          ...browserFollowup.browserConfig,
+          // Keep the conversation and signed-in profile, but resolve this turn's
+          // model and effort from the current request instead of freezing its parent.
+          desiredModel: config.desiredModel,
+          thinkingTime: config.thinkingTime,
+          modelStrategy: config.modelStrategy,
+          modelIsImplicitDefault: config.modelIsImplicitDefault,
+        }
       : config;
+    return resolvedOptions.browserResumeConversationUrl
+      ? { ...resolvedConfig, resumeConversationUrl: resolvedOptions.browserResumeConversationUrl }
+      : resolvedConfig;
   })();
 
   if (previewMode) {
@@ -2341,30 +2372,20 @@ async function runRootCommand(options: CliOptions): Promise<void> {
 
   let browserDeps: BrowserSessionRunnerDeps | undefined;
   if (browserConfig && remoteHost) {
-    const { createRemoteBrowserExecutor } = await import("../src/remote/client.js");
+    const { resolveBrowserExecutor } = await import("../src/browser/executor.js");
     browserDeps = {
-      executeBrowser: createRemoteBrowserExecutor({ host: remoteHost, token: remoteToken }),
+      executeBrowser: await resolveBrowserExecutor(
+        { ...resolvedOptions, model: activeModel },
+        { host: remoteHost, token: remoteToken },
+      ),
     };
     console.log(chalk.dim(`Routing browser automation to remote host ${remoteHost}`));
   } else if (browserConfig && activeModel.startsWith("gemini")) {
-    const { createGeminiWebExecutor } = await import("../src/gemini-web/index.js");
-    browserDeps = {
-      executeBrowser: createGeminiWebExecutor({
-        youtube: options.youtube,
-        generateImage: options.generateImage,
-        editImage: options.editImage,
-        outputPath: options.output,
-        aspectRatio: options.aspect,
-        showThoughts: options.geminiShowThoughts,
-        allowModelFallback: options.geminiFallback,
-      }),
-    };
     console.log(chalk.dim("Using Gemini web client for browser automation"));
     if (browserConfig.modelStrategy && browserConfig.modelStrategy !== "select") {
       console.log(chalk.dim("Browser model strategy is ignored for Gemini web runs."));
     }
   }
-  const remoteExecutionActive = Boolean(browserDeps);
 
   if (options.dryRun) {
     const baseRunOptions = buildRunOptions(resolvedOptions, {
@@ -2429,13 +2450,6 @@ async function runRootCommand(options: CliOptions): Promise<void> {
       followupModel: resolvedOptions.followupModel,
       browserResumeConversationUrl: resolvedOptions.browserResumeConversationUrl,
       waitPreference,
-      youtube: options.youtube,
-      generateImage: options.generateImage,
-      editImage: options.editImage,
-      outputPath: options.output,
-      aspectRatio: options.aspect,
-      geminiShowThoughts: options.geminiShowThoughts,
-      geminiAllowModelFallback: options.geminiFallback,
     },
     process.cwd(),
     notifications,
@@ -2446,15 +2460,16 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     effectiveModelId: resolvedOptions.effectiveModelId ?? effectiveModelId,
   };
   const disableDetachEnv = process.env.ORACLE_NO_DETACH === "1";
-  const detachAllowed = remoteExecutionActive
-    ? false
-    : shouldDetachSession({
-        engine,
-        model: activeModel,
-        reasoningMode: resolvedOptions.reasoningMode,
-        waitPreference,
-        disableDetachEnv,
-      });
+  const detachAllowed =
+    browserConfig && (remoteHost || activeModel.startsWith("gemini"))
+      ? false
+      : shouldDetachSession({
+          engine,
+          model: activeModel,
+          reasoningMode: resolvedOptions.reasoningMode,
+          waitPreference,
+          disableDetachEnv,
+        });
   let lifecycle = buildSessionLifecycle({
     engine,
     detached: false,
@@ -2607,17 +2622,29 @@ async function waitForDetachedStartGate(): Promise<void> {
 }
 
 async function attachToDetachedSession(sessionId: string, workerPid: number): Promise<void> {
+  const cancellationMarker = sessionStore
+    .getPaths(sessionId)
+    .then((paths) => detachedSessionCancellationPath(paths.dir, workerPid));
   let cancelled = false;
+  let cancellationRequest: Promise<void> | undefined;
   const cancelWorker = (): void => {
     cancelled = true;
-    try {
-      stopDetachedWorker(workerPid);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(chalk.red(`Unable to stop detached worker ${workerPid}: ${message}`));
-    }
+    cancellationRequest ??= cancellationMarker
+      .then((markerPath) => requestDetachedSessionCancellation(markerPath))
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(
+          chalk.red(`Unable to request cancellation from worker ${workerPid}: ${message}`),
+        );
+        try {
+          stopDetachedWorker(workerPid);
+        } catch (stopError) {
+          const stopMessage = stopError instanceof Error ? stopError.message : String(stopError);
+          console.error(chalk.red(`Unable to stop detached worker ${workerPid}: ${stopMessage}`));
+        }
+      });
   };
-  process.once("SIGINT", cancelWorker);
+  process.on("SIGINT", cancelWorker);
   try {
     const { attachSession } = await import("../src/cli/sessionDisplay.js");
     await attachSession(sessionId, {
@@ -2627,9 +2654,17 @@ async function attachToDetachedSession(sessionId: string, workerPid: number): Pr
     });
   } finally {
     process.off("SIGINT", cancelWorker);
-    if (cancelled) {
-      process.exitCode = 130;
+    await cancellationRequest;
+    const finalStatus = (await sessionStore.readSession(sessionId).catch(() => null))?.status;
+    if (
+      cancellationRequest &&
+      finalStatus &&
+      ["completed", "partial", "cancelled", "error"].includes(finalStatus)
+    ) {
+      // The parent may publish its request after the worker's final cleanup.
+      await clearDetachedSessionCancellation(await cancellationMarker);
     }
+    process.exitCode = detachedCancellationExitCode(cancelled, finalStatus, process.exitCode);
   }
 }
 
@@ -2706,30 +2741,20 @@ async function restartSession(sessionId: string, options: RestartCommandOptions)
 
   let browserDeps: BrowserSessionRunnerDeps | undefined;
   if (browserConfig && remoteHost) {
-    const { createRemoteBrowserExecutor } = await import("../src/remote/client.js");
+    const { resolveBrowserExecutor } = await import("../src/browser/executor.js");
     browserDeps = {
-      executeBrowser: createRemoteBrowserExecutor({ host: remoteHost, token: remoteToken }),
+      executeBrowser: await resolveBrowserExecutor(runOptions, {
+        host: remoteHost,
+        token: remoteToken,
+      }),
     };
     console.log(chalk.dim(`Routing browser automation to remote host ${remoteHost}`));
   } else if (browserConfig && runOptions.model.startsWith("gemini")) {
-    const { createGeminiWebExecutor } = await import("../src/gemini-web/index.js");
-    browserDeps = {
-      executeBrowser: createGeminiWebExecutor({
-        youtube: storedOptions.youtube,
-        generateImage: storedOptions.generateImage,
-        editImage: storedOptions.editImage,
-        outputPath: storedOptions.outputPath,
-        aspectRatio: storedOptions.aspectRatio,
-        showThoughts: storedOptions.geminiShowThoughts,
-        allowModelFallback: storedOptions.geminiAllowModelFallback,
-      }),
-    };
     console.log(chalk.dim("Using Gemini web client for browser automation"));
     if (browserConfig.modelStrategy && browserConfig.modelStrategy !== "select") {
       console.log(chalk.dim("Browser model strategy is ignored for Gemini web runs."));
     }
   }
-  const remoteExecutionActive = Boolean(browserDeps);
 
   if (sessionMode === "api") {
     validateApiProviderRoutingForCli(runOptions);
@@ -2749,13 +2774,6 @@ async function restartSession(sessionId: string, options: RestartCommandOptions)
       followupSessionId: storedOptions.followupSessionId,
       followupModel: storedOptions.followupModel,
       waitPreference,
-      youtube: storedOptions.youtube,
-      generateImage: storedOptions.generateImage,
-      editImage: storedOptions.editImage,
-      outputPath: storedOptions.outputPath,
-      aspectRatio: storedOptions.aspectRatio,
-      geminiShowThoughts: storedOptions.geminiShowThoughts,
-      geminiAllowModelFallback: storedOptions.geminiAllowModelFallback,
     },
     cwd,
     notifications,
@@ -2769,15 +2787,16 @@ async function restartSession(sessionId: string, options: RestartCommandOptions)
   };
 
   const disableDetachEnv = process.env.ORACLE_NO_DETACH === "1";
-  const detachAllowed = remoteExecutionActive
-    ? false
-    : shouldDetachSession({
-        engine,
-        model: runOptions.model,
-        reasoningMode: runOptions.reasoningMode,
-        waitPreference,
-        disableDetachEnv,
-      });
+  const detachAllowed =
+    browserConfig && (remoteHost || runOptions.model.startsWith("gemini"))
+      ? false
+      : shouldDetachSession({
+          engine,
+          model: runOptions.model,
+          reasoningMode: runOptions.reasoningMode,
+          waitPreference,
+          disableDetachEnv,
+        });
   let lifecycle = buildSessionLifecycle({
     engine,
     detached: false,
@@ -2850,6 +2869,10 @@ async function restartSession(sessionId: string, options: RestartCommandOptions)
 async function executeSession(sessionId: string) {
   let metadata: SessionMetadata | null = null;
   let writer: ReturnType<typeof sessionStore.createLogWriter> | null = null;
+  const cancellation = new AbortController();
+  const stopCancellationMonitor = new AbortController();
+  let cancellationMarker: string | undefined;
+  let cancellationMonitor: Promise<void> | undefined;
   try {
     metadata = await sessionStore.readSession(sessionId);
     if (!metadata) {
@@ -2865,6 +2888,18 @@ async function executeSession(sessionId: string) {
     const sessionMode = getSessionMode(metadata);
     const browserConfig = getBrowserConfigFromMetadata(metadata);
     writer = sessionStore.createLogWriter(sessionId);
+    if (sessionMode === "browser") {
+      const paths = await sessionStore.getPaths(sessionId);
+      cancellationMarker = detachedSessionCancellationPath(paths.dir, process.pid);
+      cancellationMonitor = waitForDetachedSessionCancellation({
+        markerPath: cancellationMarker,
+        signal: stopCancellationMonitor.signal,
+      }).then((requested) => {
+        if (requested) {
+          cancellation.abort(new BrowserRunCancelledError("Browser run cancelled by the user."));
+        }
+      });
+    }
     const userConfig = (await loadUserConfig()).config;
     const notifications = deriveNotificationSettingsFromMetadata(
       metadata,
@@ -2882,17 +2917,19 @@ async function executeSession(sessionId: string) {
       write: writer.writeChunk,
       version: VERSION,
       notifications,
+      signal: sessionMode === "browser" ? cancellation.signal : undefined,
     });
   } catch (error) {
-    process.exitCode = 1;
+    const cancelled = error instanceof BrowserRunCancelledError;
+    process.exitCode = cancelled ? 130 : 1;
     const message = error instanceof Error ? error.message : String(error);
     if (!metadata) {
-      console.error(chalk.red(message));
+      if (!cancelled) console.error(chalk.red(message));
       return;
     }
-    writer?.logLine(`ERROR: Detached session worker failed: ${message}`);
+    if (!cancelled) writer?.logLine(`ERROR: Detached session worker failed: ${message}`);
     const latest = await sessionStore.readSession(sessionId).catch(() => null);
-    if (latest && !["completed", "partial", "error"].includes(latest.status)) {
+    if (latest && !["completed", "partial", "error", "cancelled"].includes(latest.status)) {
       await sessionStore.updateSession(sessionId, {
         status: "error",
         completedAt: new Date().toISOString(),
@@ -2905,6 +2942,14 @@ async function executeSession(sessionId: string) {
       });
     }
   } finally {
+    stopCancellationMonitor.abort();
+    await cancellationMonitor?.catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      writer?.logLine(`ERROR: Detached cancellation monitor failed: ${message}`);
+    });
+    if (cancellationMarker) {
+      await clearDetachedSessionCancellation(cancellationMarker).catch(() => undefined);
+    }
     writer?.stream.end();
   }
 }
@@ -3046,7 +3091,7 @@ async function main(): Promise<void> {
     console.log(chalk.yellow("\nCancelled."));
     process.exitCode = 130;
     // Browser/serve modes install their own SIGINT cleanup after this top-level handler.
-    if (process.listenerCount("SIGINT") <= 1) {
+    if (shouldExitAfterTopLevelSigint(process.listenerCount("SIGINT"))) {
       process.exit(130);
     }
   };
@@ -3059,12 +3104,6 @@ async function main(): Promise<void> {
 }
 
 void main().catch((error: unknown) => {
-  if (error instanceof Error) {
-    if (!isErrorLogged(error)) {
-      console.error(chalk.red("✖"), error.message);
-    }
-  } else {
-    console.error(chalk.red("✖"), error);
-  }
+  if (!isErrorLogged(error)) console.error(chalk.red("✖"), formatCliError(error));
   process.exitCode = 1;
 });
