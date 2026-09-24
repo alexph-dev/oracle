@@ -102,6 +102,14 @@ explicitly requests an independent blind review.
 
 Continue existing reviews in their recorded browser and conversation; the
 dedicated-profile default applies to new reviews, not migrations of active ones.
+A ChatGPT conversation id belongs to the account that created it. Read the
+session's `meta.json` (`manualLoginProfileDir` or `remoteChrome`) and continue
+through that same profile. Passing `--chatgpt-url https://chatgpt.com/c/<id>`
+through a browser signed into another account silently opens a new empty chat,
+so the reviewer answers without the packet. After a follow-up, confirm the tab
+shows the earlier turns. If the recorded profile can no longer run Pro, keep Pro
+and start a new session in a Pro-capable profile with the full canonical packet
+plus the latest delta; do not lower the effort to stay in the old conversation.
 
 If a run detaches or times out, inspect and reattach to the stored session with
 `oracle status` and `oracle session <id> --render`. Do not start a duplicate.
