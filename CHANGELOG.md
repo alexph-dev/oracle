@@ -12,6 +12,29 @@
 - CLI: run Astra Pro browser consultations in the existing detached worker, preserving long reviews after the foreground CLI exits and supporting `--no-wait`.
 - Browser: make saved ChatGPT `--followup` sessions unarchive only their exact conversation before prompt preparation, fail closed if navigation resolves elsewhere, and keep the child conversation unarchived.
 
+### Upstream
+
+- Dependencies: refresh provider/MCP SDKs, cookie and browser tooling, test tooling, and pnpm within the two-day release-age policy; update dotenv's compatible preload entrypoint, retain Node >=24, and keep Undici on v7 for native-fetch compatibility; thanks @dependabot.
+- Browser: support ChatGPT's Chat/Work composer, model and effort controls, turn identity, Markdown and file capture; preserve Work-conversation guards, paste multiline prompts intact, wait for attachment hydration without duplicate uploads, and persist new macOS manual-login profiles with the native Keychain; fixes #517, thanks @Cjschmi2, @moeuu, @hongho55, @StartupBros, @lifeofgurpreet, @rugnasyab, @cafeSowoo, and @Gerry9000.
+- Browser: warn when a configured Chrome executable cannot replace a running shared profile, explain how to switch safely, and share reuse handling with Project Sources; fixes #510, thanks @Sogl.
+- API: include Gemini thinking tokens in billed output, cost, and token totals, bill xAI reasoning tokens as output, and show reported reasoning tokens for OpenAI Responses and custom-gateway runs; thanks @devYRPauli.
+
+## 0.21.3 - 2026-09-24
+
+**Highlights:** Reliable session flags, preserved file aliases, and IPv6 Chrome profile probes.
+
+- CLI: honor session model and rendering flags, serve cookie sync, and background bridge startup; keep bridge credentials out of child-process arguments and rotate them on ordinary restarts; thanks @vincent-peng.
+- CLI: restore `session <id> --path` while preserving the root `--path` file alias, including flags before the subcommand; fixes #509, thanks @vincent-peng.
+- Browser: preserve reachable IPv6 Chrome profiles and release failed DevTools probe timers promptly; thanks @devYRPauli.
+
+## 0.21.2 - 2026-09-22
+
+**Highlights:** Reliable process identity on localized systems and working verbose CLI help.
+
+- Browser: preserve process identity and stale-lock recovery on non-English systems by normalizing process timestamps; thanks @zianai.
+- CLI: show advanced options with `--help --verbose` and `-h --verbose` in either flag order, without starting a session; fixes #500, thanks @postoso.
+- Dependencies: refresh provider SDKs, terminal rendering and progress, token pricing, and browser tooling while retaining Node >=24 and compatible Gemini HTTP dispatch; thanks @dependabot.
+
 ## 0.21.1 - 2026-09-14
 
 **Highlights:** Live Gemini answers work out of the box.

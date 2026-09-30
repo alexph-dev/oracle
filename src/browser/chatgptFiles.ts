@@ -10,6 +10,7 @@ import { ASSISTANT_ROLE_SELECTOR } from "./constants.js";
 import {
   buildConversationTurnIndexExpression,
   buildConversationTurnListExpression,
+  buildLastAssistantMessageExpression,
 } from "./conversationTurns.js";
 import {
   computeFileSha256,
@@ -261,7 +262,11 @@ function dedupeFiles(files: BrowserDownloadableFile[]): BrowserDownloadableFile[
   const deduped: BrowserDownloadableFile[] = [];
   const aliases = new Map<string, number>();
   for (const file of files) {
-    const fileAliases = [file.downloadUrl, file.sandboxUrl, file.url].filter(
+    const fileIdentity =
+      file.url === "browser-download"
+        ? `browser-download:${file.candidateId ?? file.filename ?? file.label ?? deduped.length}`
+        : file.url;
+    const fileAliases = [file.downloadUrl, file.sandboxUrl, fileIdentity].filter(
       (value): value is string => Boolean(value),
     );
     const existingIndex = fileAliases
@@ -336,9 +341,12 @@ function buildAssistantDownloadableFilesExpression(minTurnIndex?: number): strin
     const ASSISTANT_SELECTOR = ${assistantLiteral};
     const isAssistantTurn = (node) => {
       if (!(node instanceof HTMLElement)) return false;
+      const searchKey = (node.getAttribute('data-content-search-unit-key') || node.getAttribute('data-chatgpt-search-unit-key') || '').toLowerCase();
+      if (searchKey.endsWith(':user')) return false;
+      if (searchKey.endsWith(':assistant')) return true;
       const turnAttr = (node.getAttribute('data-turn') || node.dataset?.turn || '').toLowerCase();
       if (turnAttr === 'assistant') return true;
-      const role = (node.getAttribute('data-message-author-role') || node.dataset?.messageAuthorRole || '').toLowerCase();
+      const role = (node.getAttribute('data-message-author-role') || node.getAttribute?.('data-content-search-unit-key')?.split(':').at(-1) || node.dataset?.messageAuthorRole || '').toLowerCase();
       if (role === 'assistant') return true;
       const testId = (node.getAttribute('data-testid') || '').toLowerCase();
       if (testId.includes('assistant')) return true;
@@ -411,17 +419,24 @@ function buildAssistantDownloadableFilesExpression(minTurnIndex?: number): strin
       }
       return values;
     };
-    const serializeCandidate = (node) => {
+    const serializeCandidate = (node, candidateId) => {
       if (!(node instanceof HTMLElement)) return null;
       const values = collectValues(node);
       const downloadUrl = values.find(isChatGptDownloadUrl) || '';
       const sandboxUrl = values.find(isSandboxUrl) || '';
-      if (!downloadUrl && !sandboxUrl) return null;
+      const downloadLabel = (node.getAttribute('aria-label') || '').trim();
+      const labelFilename = /^Download\\s+(.+\\.[a-z0-9]{1,10})$/i.exec(downloadLabel)?.[1]?.trim() || '';
+      const safeLabelFilename =
+        labelFilename && labelFilename.length <= 255 &&
+        !labelFilename.includes('/') && !labelFilename.includes('\\\\') &&
+        labelFilename !== '.' && labelFilename !== '..';
+      if (!downloadUrl && !sandboxUrl && !safeLabelFilename) return null;
       const label = (node.textContent || node.getAttribute('aria-label') || node.getAttribute('title') || '').trim();
       const downloadAttr = String(node.tagName || '').toLowerCase() === 'a' ? node.getAttribute('download') || '' : '';
-      const filename = downloadAttr || basename(sandboxUrl) || basename(downloadUrl) || label || '';
+      const filename = downloadAttr || basename(sandboxUrl) || basename(downloadUrl) || labelFilename || label || '';
       return {
-        url: downloadUrl || sandboxUrl || values.find(hrefKind) || '',
+        url: downloadUrl || sandboxUrl || values.find(hrefKind) || 'browser-download',
+        candidateId: !downloadUrl && !sandboxUrl ? candidateId : '',
         downloadUrl,
         sandboxUrl,
         filename,
@@ -429,7 +444,7 @@ function buildAssistantDownloadableFilesExpression(minTurnIndex?: number): strin
         mimeType: node.getAttribute('type') || '',
       };
     };
-    const serializeFiles = (root) =>
+    const serializeFiles = (root, turnIndex) =>
       Array.from(root.querySelectorAll([
         'a[href]',
         'a[download]',
@@ -439,7 +454,7 @@ function buildAssistantDownloadableFilesExpression(minTurnIndex?: number): strin
         '[aria-label]',
         '[title]',
       ].join(',')))
-        .map(serializeCandidate)
+        .map((node, controlIndex) => serializeCandidate(node, turnIndex + ':' + controlIndex))
         .filter(Boolean);
     const turns = ${buildConversationTurnListExpression()};
     const files = [];
@@ -447,8 +462,8 @@ function buildAssistantDownloadableFilesExpression(minTurnIndex?: number): strin
       const turn = turns[index];
       if (!isAssistantTurn(turn)) continue;
       if (MIN_TURN_INDEX >= 0 && ${buildConversationTurnIndexExpression("turn", "index")} < MIN_TURN_INDEX) continue;
-      const messageRoot = turn.querySelector(ASSISTANT_SELECTOR) || turn;
-      files.push(...serializeFiles(messageRoot));
+      const messageRoot = ${buildLastAssistantMessageExpression("turn")} || turn;
+      files.push(...serializeFiles(messageRoot, ${buildConversationTurnIndexExpression("turn", "index")}));
     }
     return files;
   })()`;
@@ -471,11 +486,19 @@ export async function readAssistantDownloadableFiles(
     const sandboxUrl = normalizeSandboxUrl(
       typeof item?.sandboxUrl === "string" ? item.sandboxUrl : item?.url,
     );
-    if (!downloadUrl && !sandboxUrl) {
+    const browserDownload =
+      item?.url === "browser-download" &&
+      typeof item?.filename === "string" &&
+      item.filename.length > 0 &&
+      item.filename.length <= 255 &&
+      !/[\\/]/.test(item.filename);
+    if (!downloadUrl && !sandboxUrl && !browserDownload) {
       continue;
     }
     normalized.push({
-      url: downloadUrl ?? sandboxUrl ?? "",
+      url: downloadUrl ?? sandboxUrl ?? "browser-download",
+      candidateId:
+        browserDownload && typeof item?.candidateId === "string" ? item.candidateId : undefined,
       downloadUrl,
       sandboxUrl,
       filename: typeof item?.filename === "string" ? item.filename : undefined,
@@ -750,9 +773,12 @@ function buildClickAssistantDownloadButtonsExpression(
     const CLICKED_ATTRIBUTE = 'data-oracle-download-clicked';
     const isAssistantTurn = (node) => {
       if (!(node instanceof HTMLElement)) return false;
+      const searchKey = (node.getAttribute('data-content-search-unit-key') || node.getAttribute('data-chatgpt-search-unit-key') || '').toLowerCase();
+      if (searchKey.endsWith(':user')) return false;
+      if (searchKey.endsWith(':assistant')) return true;
       const turnAttr = (node.getAttribute('data-turn') || node.dataset?.turn || '').toLowerCase();
       if (turnAttr === 'assistant') return true;
-      const role = (node.getAttribute('data-message-author-role') || node.dataset?.messageAuthorRole || '').toLowerCase();
+      const role = (node.getAttribute('data-message-author-role') || node.getAttribute?.('data-content-search-unit-key')?.split(':').at(-1) || node.dataset?.messageAuthorRole || '').toLowerCase();
       if (role === 'assistant') return true;
       const testId = (node.getAttribute('data-testid') || '').toLowerCase();
       if (testId.includes('assistant')) return true;
@@ -872,7 +898,7 @@ function buildClickAssistantDownloadButtonsExpression(
       const turn = turns[index];
       if (!isAssistantTurn(turn)) continue;
       if (MIN_TURN_INDEX >= 0 && ${buildConversationTurnIndexExpression("turn", "index")} < MIN_TURN_INDEX) continue;
-      const messageRoot = turn.querySelector(ASSISTANT_SELECTOR) || turn;
+      const messageRoot = ${buildLastAssistantMessageExpression("turn")} || turn;
       const controls = Array.from(messageRoot.querySelectorAll([
         'button',
         'a[href]',
@@ -1569,6 +1595,17 @@ export async function saveChatGptDownloadableFiles(params: {
   };
 }
 
+function buildAssistantFileCardTurnIndexExpression(): string {
+  return `(() => {
+    const turns = ${buildConversationTurnListExpression()};
+    const turn = turns.at(-1);
+    const assistant = ${buildLastAssistantMessageExpression("turn")};
+    const readyCard = assistant?.querySelector('button[aria-label="Download file"]:not(:disabled):not([aria-disabled="true"])') &&
+      assistant.querySelector('button[aria-label^="Open preview of "][aria-busy="false"]');
+    return readyCard ? turns.length - 1 : -1;
+  })()`;
+}
+
 export async function collectChatGptFileArtifacts(params: {
   Browser?: ChromeClient["Browser"];
   Client?: ChromeClient;
@@ -1601,7 +1638,24 @@ export async function collectChatGptFileArtifacts(params: {
   );
   const allFiles = dedupeFiles([...files, ...textFiles]);
   if (allFiles.length === 0) {
-    return { files: [], savedFiles: [], fileCount: 0 };
+    const { result } = await params.Runtime.evaluate({
+      expression: buildAssistantFileCardTurnIndexExpression(),
+      returnByValue: true,
+    });
+    if (
+      typeof result?.value !== "number" ||
+      !Number.isInteger(result.value) ||
+      result.value < Math.max(params.minTurnIndex ?? 0, 0)
+    ) {
+      return { files: [], savedFiles: [], fileCount: 0 };
+    }
+    const savedFiles = await saveAssistantDownloadButtonArtifacts({
+      ...params,
+      files: [],
+      allowGenericDownloadLabels: true,
+      minTurnIndex: Math.max(params.minTurnIndex ?? -1, Number(result?.value ?? -1)),
+    });
+    return { files: [], savedFiles, fileCount: savedFiles.length };
   }
   params.logger?.(`[browser] Found ${allFiles.length} downloadable file candidate(s).`);
   allFiles.forEach((file, index) => {
@@ -1655,6 +1709,7 @@ export async function collectChatGptFileArtifacts(params: {
 }
 
 export const __test__ = {
+  buildAssistantFileCardTurnIndexExpression,
   buildAssistantDownloadableFilesExpression,
   buildClickAssistantDownloadButtonsExpression,
   downloadUrlFromSandboxUrl,

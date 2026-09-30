@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { EventEmitter } from "node:events";
 import * as childProcess from "node:child_process";
 import net from "node:net";
@@ -40,6 +40,10 @@ export async function launchChrome(
       `Refusing to launch the canonical manual-login profile on occupied DevTools port ${debugPort}; reuse must verify the existing browser identity first.`,
     );
   }
+  const nativeKeychainMarker = path.join(userDataDir, ".oracle-native-keychain-v1");
+  const nativeManualLogin =
+    config.manualLogin === true &&
+    (await shouldUseNativeManualLoginKeychain(userDataDir, process.platform));
   const launchedProfileDirectory = config.manualLogin
     ? DEFAULT_MANUAL_LOGIN_CHROME_PROFILE
     : usingCopiedProfile && config.chromeProfile
@@ -62,11 +66,13 @@ export async function launchChrome(
   if (config.manualLogin || (usingCopiedProfile && config.chromeProfile)) {
     chromeFlags.push(`--profile-directory=${launchedProfileDirectory}`);
   }
-  // copy-profile reuses a copied signed-in profile whose cookies are
-  // Keychain-encrypted, so it must launch with the real Keychain (not mocked):
-  // strip the keychain-mocking flags from both chrome-launcher's defaults and
-  // Oracle's set, and ignore the defaults so they aren't re-added.
-  const launchOptions = resolveChromeLaunchOptions(chromeFlags, usingCopiedProfile);
+  // New macOS manual-login profiles use the real Keychain. Keep the launcher's
+  // mock Keychain for existing profiles until users choose a new profile path.
+  const launchOptions = resolveChromeLaunchOptions(
+    chromeFlags,
+    usingCopiedProfile,
+    nativeManualLogin,
+  );
   const launcher = usePatchedLauncher
     ? await launchWithCustomHost({
         chromeFlags: launchOptions.chromeFlags,
@@ -89,6 +95,13 @@ export async function launchChrome(
         detachSharedChrome,
       );
   const pidLabel = typeof launcher.pid === "number" ? ` (pid ${launcher.pid})` : "";
+  if (nativeManualLogin) {
+    await writeFile(nativeKeychainMarker, "native-keychain\n");
+  } else if (config.manualLogin && process.platform === "darwin" && !usingCopiedProfile) {
+    logger(
+      "[browser] Existing manual-login profile retains its saved Chrome login. To use the native Keychain, choose a new --browser-manual-login-profile-dir and sign in once.",
+    );
+  }
   const hostLabel = connectHost ? ` on ${connectHost}` : "";
   logger(`Launched Chrome${pidLabel} on port ${launcher.port}${hostLabel}`);
   if (detachSharedChrome) {
@@ -113,6 +126,19 @@ async function isTcpEndpointReachable(host: string, port: number): Promise<boole
     socket.once("error", () => finish(false));
     socket.setTimeout(500, () => finish(false));
   });
+}
+
+export async function shouldUseNativeManualLoginKeychain(
+  userDataDir: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  if (platform !== "darwin") return false;
+  const exists = (filePath: string) =>
+    access(filePath)
+      .then(() => true)
+      .catch(() => false);
+  if (await exists(path.join(userDataDir, ".oracle-native-keychain-v1"))) return true;
+  return !(await exists(path.join(userDataDir, "Local State")));
 }
 
 function shouldDetachSharedChrome(
@@ -1241,8 +1267,10 @@ export function buildChromeFlagsForTest(
 function resolveChromeLaunchOptions(
   chromeFlags: string[],
   usingCopiedProfile: boolean,
+  manualLogin = false,
+  platform: NodeJS.Platform = process.platform,
 ): { chromeFlags: string[]; ignoreDefaultFlags: boolean } {
-  if (!usingCopiedProfile) {
+  if (!usingCopiedProfile && !(manualLogin && platform === "darwin")) {
     return { chromeFlags, ignoreDefaultFlags: false };
   }
   return {
@@ -1256,8 +1284,10 @@ function resolveChromeLaunchOptions(
 export function resolveChromeLaunchOptionsForTest(
   chromeFlags: string[],
   usingCopiedProfile: boolean,
+  manualLogin = false,
+  platform: NodeJS.Platform = process.platform,
 ): { chromeFlags: string[]; ignoreDefaultFlags: boolean } {
-  return resolveChromeLaunchOptions(chromeFlags, usingCopiedProfile);
+  return resolveChromeLaunchOptions(chromeFlags, usingCopiedProfile, manualLogin, platform);
 }
 
 function parseDebugPortEnv(): number | null {

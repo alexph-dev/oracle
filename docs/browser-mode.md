@@ -97,10 +97,18 @@ Notes:
 3. **Session integration** – browser sessions use the normal log writer, add `mode: "browser"` plus `browser.config/runtime` metadata, and persist Chrome pid/port or websocket attach metadata plus the Oracle-owned target/tab URL for reattach.
 4. **Usage accounting** – we estimate input tokens with the same tokenizer used for API runs and estimate output tokens via `estimateTokenCount`. `oracle status` therefore shows comparable cost/timing info even though the call ran through the browser.
 
+### Current ChatGPT layouts
+
+Browser mode recognizes the Chat/Work layout as well as the older conversation markup. New chats switch to Chat when necessary; an existing Work conversation is still rejected during follow-up. Submitted prompt identity and Markdown capture use the same conversation markers across initial capture and recovery.
+
+Multiline prompts are pasted into contenteditable composers in small chunks and checked for complete content before Send. If a paste is truncated or converted into a file, Oracle stops with `prompt-paste-incomplete`. Remote attachments wait for the file input to mount and require a visible attachment or acceptance receipt; a missing chip fails without automatically repeating an upload that might still be processing.
+
 ### CLI Options
 
 - `--engine browser`: enables browser mode (legacy `--browser` remains as an alias for now). Without `--engine`, Oracle chooses API when `OPENAI_API_KEY` exists, otherwise browser.
 - `--browser-chrome-profile`: selects the cookie source profile when copying is explicitly enabled. `--browser-chrome-path` overrides the launched Chrome/Chromium binary.
+- Chrome channel selection follows `chrome-launcher` discovery, which may select Canary when several channels are installed. Set `--browser-chrome-path` (or `browser.chromePath`) to pin stable Chrome. This controls new launches only: a reachable manual-login profile keeps using its existing browser. Oracle warns when an explicit executable accompanies reuse; finish active runs and close that profile’s Chrome, or choose a different `--browser-manual-login-profile-dir`, to apply the new executable.
+
 - `--browser-cookie-path`: explicit path to the Chrome/Chromium/Edge `Cookies` SQLite DB. Handy when you launch a fork via `--browser-chrome-path` and want to copy its session cookies; see [docs/chromium-forks.md](chromium-forks.md) for examples.
 - `--browser-approval-wait <duration>`: time to allow each Chrome remote-debugging connection (default `20s`); also `browser.approvalWaitMs` or `ORACLE_BROWSER_APPROVAL_WAIT`.
 - `--browser-attach-running`: attach to a local already-running browser instead of launching Chrome directly. Defaults to `127.0.0.1:9222`; combine with `--remote-chrome <host:port>` to use a different local attach hint.
@@ -302,6 +310,7 @@ oracle --engine browser \
 - Within that user-data directory, Oracle launches the `Default` Chrome subprofile instead of Chrome's last-used subprofile and refuses to reuse a running process with another subprofile identity.
 - Log into chatgpt.com in that window the first time; Oracle polls until the session is active, then proceeds.
 - Reuse the same profile on subsequent runs (no re-login unless the session expires).
+- On macOS, newly created manual-login profiles use the native Keychain so a fresh sign-in can survive a Chrome restart. Existing profiles keep their previous cookie-encryption mode and saved login. To switch an existing profile, close its Chrome after active runs finish, choose a new directory with `--browser-manual-login-profile-dir <new-dir>`, and sign in once there. Keep the old directory until the new login has survived a restart; Oracle never deletes it during this transition.
 - Add `--browser-keep-browser` (or config `browser.keepBrowser=true`) when doing the initial login/setup or debugging so the Chrome window stays open after the run. When omitted, Oracle closes Chrome but preserves the profile on disk.
 - Cookie copy is skipped by default in this mode. To seed the persistent profile from your existing Chrome cookies despite the token-rotation risk, set `browser.manualLoginCookieSync=true` in `~/.oracle/config.json`; explicit inline cookies can also seed it without reading live Chrome.
 - If Chrome is already running with that profile and DevTools remote debugging enabled (see `DevToolsActivePort` in the profile dir), you can reuse it instead of relaunching by pointing Oracle at it with `--remote-chrome <host:port>`.

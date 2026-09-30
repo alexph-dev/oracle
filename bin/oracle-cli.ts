@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { scopeSessionPathOption } from "../src/cli/sessionPathParsing.js";
 import "dotenv/config";
 import { fileURLToPath } from "node:url";
 import { Command, Option } from "commander";
@@ -358,8 +359,8 @@ program.hook("preAction", (_thisCommand, actionCommand) => {
   introPrinted = true;
 });
 applyHelpStyling(program, VERSION, isTty);
-program.hook("preAction", async (thisCommand) => {
-  if (thisCommand !== program) {
+program.hook("preAction", async (thisCommand, actionCommand) => {
+  if (actionCommand !== program) {
     return;
   }
   if (routingCliArgs.some((arg) => arg === "--help" || arg === "-h")) {
@@ -965,6 +966,13 @@ program
   .addOption(new Option("--no-wait").default(undefined).hideHelp())
   .showHelpAfterError("(use --help for usage)");
 
+program.on("afterHelp", ({ error }: { error: boolean }) => {
+  if (!error && program.opts<CliOptions>().verbose) {
+    console.log("");
+    printDebugHelp(program.name());
+  }
+});
+
 program.addHelpText(
   "after",
   `
@@ -1013,8 +1021,9 @@ program
     const { serveRemote } = await import("../src/remote/server.js");
     const { buildServeBrowserConfig } = await import("../src/cli/serveBrowserConfig.js");
     const { config } = await loadUserConfig();
+    const programOptions = program.opts<CliOptions>();
     await serveRemote({
-      browserConfig: buildServeBrowserConfig(program.opts<CliOptions>(), config),
+      browserConfig: buildServeBrowserConfig(programOptions, config),
       host: commandOptions.host,
       port: commandOptions.port,
       token: commandOptions.token,
@@ -1028,7 +1037,9 @@ program
           : Number(commandOptions.maxQueuedRuns),
       manualLoginDefault: commandOptions.manualLogin,
       manualLoginProfileDir: commandOptions.manualLoginProfileDir,
-      cookieSyncDefault: commandOptions.browserCookieSync,
+      cookieSyncDefault: Boolean(
+        commandOptions.browserCookieSync || programOptions.browserCookieSync,
+      ),
     });
   });
 
@@ -1113,7 +1124,7 @@ bridgeCommand
   .command("host")
   .description("Start a secure oracle serve host (optionally with an SSH reverse tunnel).")
   .option("--bind <host:port>", "Local bind address for the host service (default 127.0.0.1:9473).")
-  .option("--token <token|auto>", "Service access token (default auto).", "auto")
+  .option("--token <token|auto>", "Service access token (default auto).")
   .option(
     "--write-connection <path>",
     "Write a connection artifact JSON (default ~/.oracle/bridge-connection.json).",
@@ -1128,11 +1139,12 @@ bridgeCommand
   .option("--ssh-extra-args <args>", "Extra args passed to ssh (quoted string).")
   .option("--background", "Run the host in the background and write pid/log files.", false)
   .option("--foreground", "Run the host in the foreground (default).", false)
+  .addOption(new Option("--respawn").hideHelp())
   .option("--print", "Print the client connection string (includes token).", false)
   .option("--print-token", "Print only the token.", false)
-  .action(async (commandOptions) => {
+  .action(async (_commandOptions, command: Command) => {
     const { runBridgeHost } = await import("../src/cli/bridge/host.js");
-    await runBridgeHost(commandOptions);
+    await runBridgeHost(command.optsWithGlobals());
   });
 
 bridgeCommand
@@ -1307,7 +1319,10 @@ program
   )
   .addOption(new Option("--clean", "Deprecated alias for --clear.").default(false).hideHelp())
   .action(async (sessionId: string | undefined, _options: StatusOptions, command: Command) => {
-    const statusOptions = command.opts<StatusOptions>();
+    const statusOptions = command.optsWithGlobals<StatusOptions>();
+    if (statusOptions.verboseRender) {
+      process.env.ORACLE_VERBOSE_RENDER = "1";
+    }
     if (statusOptions.browserTabs) {
       if (sessionId) {
         console.error(
@@ -1345,16 +1360,20 @@ program
       return;
     }
     if (sessionId) {
-      const autoRender =
-        !command.getOptionValueSource?.("render") &&
-        !command.getOptionValueSource?.("renderMarkdown")
-          ? process.stdout.isTTY
-          : false;
-      const renderMarkdown = Boolean(
-        statusOptions.render || statusOptions.renderMarkdown || autoRender,
-      );
+      const renderRequested = Boolean(statusOptions.render || statusOptions.renderMarkdown);
+      const autoRender = !renderRequested && process.stdout.isTTY;
+      const renderMarkdown = Boolean(renderRequested || autoRender);
+      const { listIgnoredFlags } = await import("../src/cli/sessionCommand.js");
+      const ignoredFlags = listIgnoredFlags(command);
+      if (ignoredFlags.length > 0) {
+        console.log(`Ignoring flags on session attach: ${ignoredFlags.join(", ")}`);
+      }
       const { attachSession } = await import("../src/cli/sessionDisplay.js");
-      await attachSession(sessionId, { renderMarkdown, renderPrompt: !statusOptions.hidePrompt });
+      await attachSession(sessionId, {
+        renderMarkdown,
+        renderPrompt: !statusOptions.hidePrompt,
+        model: statusOptions.model,
+      });
       return;
     }
     const showExamples = usesDefaultStatusFilters(command);
@@ -1364,6 +1383,7 @@ program
       includeAll: statusOptions.all,
       limit: statusOptions.limit,
       showExamples,
+      modelFilter: statusOptions.model,
     });
   });
 
@@ -1788,7 +1808,6 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     return;
   }
   const userConfig = (await loadUserConfig()).config;
-  const helpRequested = rawCliArgs.some((arg: string) => arg === "--help" || arg === "-h");
   const multiModelProvided = Array.isArray(options.models) && options.models.length > 0;
   const optionUsesDefault = (name: string): boolean => {
     // Commander reports undefined for untouched options, so treat undefined/default the same
@@ -1797,15 +1816,6 @@ async function runRootCommand(options: CliOptions): Promise<void> {
   };
   if (multiModelProvided && !optionUsesDefault("model") && normalizeModelOption(options.model)) {
     throw new Error("--models cannot be combined with --model.");
-  }
-  if (helpRequested) {
-    if (options.verbose) {
-      console.log("");
-      printDebugHelp(program.name());
-      console.log("");
-    }
-    program.help({ error: false });
-    return;
   }
   const previewMode = resolvePreviewMode(options.dryRun || options.preview);
   const mergedFileInputs = mergePathLikeOptions(
@@ -2095,19 +2105,35 @@ async function runRootCommand(options: CliOptions): Promise<void> {
   resolvedOptions.provider = providerMode;
   resolvedOptions.writeOutputPath = resolveOutputPath(options.writeOutput, process.cwd());
 
+  // Only a user-typed --model narrows these views; configured defaults must not
+  // silently filter legacy session/status lookups.
+  const explicitModelFilter =
+    program.getOptionValueSource("model") === "cli" ? options.model : undefined;
   if (options.status) {
+    if (options.verboseRender) {
+      process.env.ORACLE_VERBOSE_RENDER = "1";
+    }
     const { attachSession, showStatus } = await import("../src/cli/sessionDisplay.js");
     if (options.session) {
-      await attachSession(options.session);
+      await attachSession(options.session, { model: explicitModelFilter, renderMarkdown });
     } else {
-      await showStatus({ hours: 24, includeAll: false, limit: 100, showExamples: true });
+      await showStatus({
+        hours: 24,
+        includeAll: false,
+        limit: 100,
+        showExamples: true,
+        modelFilter: explicitModelFilter,
+      });
     }
     return;
   }
 
   if (options.session) {
+    if (options.verboseRender) {
+      process.env.ORACLE_VERBOSE_RENDER = "1";
+    }
     const { attachSession } = await import("../src/cli/sessionDisplay.js");
-    await attachSession(options.session);
+    await attachSession(options.session, { model: explicitModelFilter, renderMarkdown });
     return;
   }
 
@@ -3097,7 +3123,10 @@ async function main(): Promise<void> {
   };
   process.once("SIGINT", handleSigint);
   try {
-    await program.parseAsync(normalizedArgv);
+    await program.parseAsync([
+      ...normalizedArgv.slice(0, 2),
+      ...scopeSessionPathOption(program, normalizedArgv.slice(2)),
+    ]);
   } finally {
     process.off("SIGINT", handleSigint);
   }
