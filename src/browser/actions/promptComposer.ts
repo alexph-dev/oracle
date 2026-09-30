@@ -56,6 +56,7 @@ export async function submitPrompt(
     runtime: ChromeClient["Runtime"];
     input: ChromeClient["Input"];
     page?: ChromeClient["Page"];
+    background?: boolean;
     attachmentNames?: AttachmentReadyInput[];
     attachmentNavigationUrl?: string;
     baselineTurns?: number | null;
@@ -351,6 +352,7 @@ export async function submitPrompt(
     deps?.attachmentTimeoutMs,
     deps?.page,
     deps?.attachmentNavigationUrl,
+    deps?.background,
   );
   if (!clicked) {
     await dispatchEnterKey(input);
@@ -725,6 +727,7 @@ async function attemptSendButton(
   attachmentTimeoutMs?: number | null,
   Page?: ChromeClient["Page"],
   attachmentNavigationUrl?: string,
+  background = false,
 ): Promise<boolean> {
   const needAttachment = Array.isArray(attachmentNames) && attachmentNames.length > 0;
   if (needAttachment && !attachmentNavigationUrl) {
@@ -804,7 +807,7 @@ async function attemptSendButton(
       }
     }
     if (!attachmentMenuChecked) {
-      await activatePageForTrustedInput(Page, logger);
+      await activatePageForTrustedInput(Page, logger, background);
       activated = true;
       await dismissOpenComposerPlusMenu(Runtime, Input, logger);
       attachmentMenuChecked = true;
@@ -831,7 +834,7 @@ async function attemptSendButton(
     // Activating the target can trigger a final compositor/layout pass. Do it before
     // measuring the button so the trusted click never uses stale coordinates.
     if (!activated) {
-      await activatePageForTrustedInput(Page, logger);
+      await activatePageForTrustedInput(Page, logger, background);
       activated = true;
     }
     const { result } = await Runtime.evaluate({ expression: script, returnByValue: true });
@@ -1118,7 +1121,11 @@ async function dismissOpenComposerPlusMenu(
 async function activatePageForTrustedInput(
   Page: ChromeClient["Page"] | undefined,
   logger?: BrowserLogger,
+  background = false,
 ): Promise<void> {
+  // Hidden local targets already have CDP focus emulation. Desktop activation
+  // would give an off-screen Chrome window the user's keyboard focus.
+  if (background) return;
   if (!Page || typeof Page.bringToFront !== "function") {
     return;
   }

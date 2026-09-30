@@ -394,7 +394,13 @@ async function resumeBrowserSessionViaNewChrome(
   let rawClient: Awaited<ReturnType<typeof connectToLaunchedChrome>>;
   try {
     rawClient = await cancellation.acquire(
-      () => connectToLaunchedChrome(chrome.port, logger, chromeHost),
+      () =>
+        connectToLaunchedChrome(
+          chrome.port,
+          logger,
+          chromeHost,
+          resolved.hideWindow && !resolved.headless,
+        ),
       (lateClient) => lateClient.close(),
     );
   } catch (error) {

@@ -4,7 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { sessionStore } from "../../src/sessionStore.js";
 import { setOracleHomeDirOverrideForTest } from "../../src/oracleHome.js";
-import { connectToRemoteChromeTarget } from "../../src/browser/chromeLifecycle.js";
+import {
+  connectToRemoteChromeTarget,
+  createChromePageTarget,
+} from "../../src/browser/chromeLifecycle.js";
 import {
   matchesOwnedRecoveryTarget,
   recoveryCaptureFromRuntime,
@@ -18,6 +21,7 @@ import type { SessionMetadata } from "../../src/sessionStore.js";
 vi.mock("../../src/browser/chromeLifecycle.js", async (original) => ({
   ...(await original<typeof import("../../src/browser/chromeLifecycle.js")>()),
   connectToRemoteChromeTarget: vi.fn(),
+  createChromePageTarget: vi.fn(),
 }));
 
 const capture = {
@@ -161,6 +165,32 @@ const harvested = (patch: Partial<ChatGptTabSummary> = {}): ChatGptTabSummary =>
 });
 
 describe("owned recovery target retirement", () => {
+  test("retiring the last hidden local target keeps its replacement off-screen without activation", async () => {
+    let activated = false;
+    createTarget.mockImplementation(async () => {
+      activated = true;
+      return { targetId: "visible-replacement" };
+    });
+    vi.mocked(createChromePageTarget).mockResolvedValue("hidden-replacement");
+    const connection = vi.mocked(connectToRemoteChromeTarget).getMockImplementation();
+    const client = await connection!("127.0.0.1", 9222, () => {}, {});
+    vi.mocked(client.client.Target.getTargets).mockResolvedValue({
+      targetInfos: [{ type: "page", targetId: "owned" }] as never,
+    });
+    await sessionStore.updateSession(metadata.id, {
+      browser: { ...metadata.browser, config: { hideWindow: true } },
+    });
+    await completeOwnedBrowserHarvest(metadata.id, harvested(), integrity, () => {});
+    expect(activated).toBe(false);
+    expect(createChromePageTarget).toHaveBeenCalledWith(
+      9222,
+      expect.any(Function),
+      "127.0.0.1",
+      true,
+    );
+    expect(closeTarget).toHaveBeenCalledExactlyOnceWith({ targetId: "owned" });
+  });
+
   test("harvest saves the full answer and completes the session before closing only its target", async () => {
     await completeOwnedBrowserHarvest(metadata.id, harvested(), integrity, () => {});
     expect(closeTarget).toHaveBeenCalledExactlyOnceWith({ targetId: "owned" });

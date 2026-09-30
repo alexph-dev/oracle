@@ -227,6 +227,7 @@ export async function runBrowserProjectSources(
       fallbackToDefault: !strictTabIsolation,
       retries: devtoolsRetries,
       retryDelayMs: 500,
+      hideWindow: config.hideWindow && !config.headless,
     });
     client = connection.client;
     isolatedTargetId = connection.targetId ?? null;

@@ -225,8 +225,11 @@ export async function positionChromeWindowOffscreen(
     const { windowId } = await client.Browser.getWindowForTarget();
     if (!(await readSavedChromeWindowState(userDataDir))) {
       const { bounds } = await client.Browser.getWindowBounds({ windowId });
-      await writeSavedChromeWindowState(userDataDir, bounds);
-      savedState = true;
+      // Hidden targets open directly off-screen; that is not a placement to restore.
+      if (!isOracleOffscreenBounds(bounds)) {
+        await writeSavedChromeWindowState(userDataDir, bounds);
+        savedState = true;
+      }
     }
     await client.Browser.setWindowBounds({
       windowId,
@@ -241,6 +244,10 @@ export async function positionChromeWindowOffscreen(
     return;
   }
   logger("Chrome window positioned off-screen");
+}
+
+function isOracleOffscreenBounds(bounds: Protocol.Browser.Bounds): boolean {
+  return (bounds.left ?? 0) <= -30_000 && (bounds.top ?? 0) <= -30_000;
 }
 
 export async function positionChromeWindowOnscreen(
@@ -533,8 +540,17 @@ export async function connectToChrome(
   port: number,
   logger: BrowserLogger,
   host?: string,
+  hideWindow = false,
 ): Promise<ChromeClient> {
-  const client = await CDP({ port, host });
+  const client =
+    hideWindow && process.platform === "darwin"
+      ? (
+          await connectWithNewTab(port, logger, "about:blank", host, {
+            hideWindow: true,
+            fallbackToDefault: false,
+          })
+        ).client
+      : await CDP({ port, host });
   logger("Connected to Chrome DevTools protocol");
   return client;
 }
@@ -844,15 +860,48 @@ function formatApprovalWait(waitMs: number): string {
   return `${waitMs}ms`;
 }
 
+async function createChromeTarget(
+  host: string,
+  port: number,
+  url: string,
+  hideWindow: boolean,
+): Promise<{ id: string }> {
+  if (hideWindow && process.platform === "darwin") {
+    // /json/new activates its window. Use the browser protocol to create a
+    // selected, composited tab in its own off-screen window without activation.
+    const version = await CDP.Version({ host, port });
+    if (!version.webSocketDebuggerUrl) throw new Error("Chrome browser endpoint unavailable");
+    const browser = await CDP({ target: version.webSocketDebuggerUrl, local: true });
+    try {
+      const created = await browser.Target.createTarget({
+        url,
+        newWindow: true,
+        background: false,
+        focus: false,
+        left: -32_000,
+        top: -32_000,
+        width: 1280,
+        height: 720,
+      });
+      return { id: created.targetId };
+    } finally {
+      await browser.close();
+    }
+  } else {
+    return await CDP.New({ host, port, url });
+  }
+}
+
 async function connectToNewTarget(
   host: string,
   port: number,
   url: string,
   logger: BrowserLogger,
   messages: TargetConnectMessages,
+  hideWindow = false,
 ): Promise<{ client: ChromeClient; targetId: string } | null> {
   try {
-    const target = await CDP.New({ host, port, url });
+    const target = await createChromeTarget(host, port, url, hideWindow);
     try {
       const client = await CDP({ host, port, target: target.id });
       if (messages.opened) {
@@ -993,11 +1042,19 @@ export async function connectWithNewTab(
   logger: BrowserLogger,
   initialUrl?: string,
   host?: string,
-  options?: { fallbackToDefault?: boolean; retries?: number; retryDelayMs?: number },
+  options?: {
+    fallbackToDefault?: boolean;
+    retries?: number;
+    retryDelayMs?: number;
+    hideWindow?: boolean;
+  },
 ): Promise<IsolatedTabConnection> {
   const effectiveHost = host ?? "127.0.0.1";
   const url = initialUrl ?? "about:blank";
-  const fallbackToDefault = options?.fallbackToDefault ?? true;
+  const fallbackToDefault =
+    options?.hideWindow && process.platform === "darwin"
+      ? false
+      : (options?.fallbackToDefault ?? true);
   const retries = Math.max(0, options?.retries ?? 0);
   const retryDelayMs = Math.max(0, options?.retryDelayMs ?? 250);
   const fallbackLabel = fallbackToDefault
@@ -1006,14 +1063,22 @@ export async function connectWithNewTab(
 
   let attempt = 0;
   while (attempt <= retries) {
-    const targetConnection = await connectToNewTarget(effectiveHost, port, url, logger, {
-      opened: (targetId) => `Opened isolated browser tab (target=${targetId})`,
-      openFailed: (message) => `Failed to open isolated browser tab (${message}); ${fallbackLabel}`,
-      attachFailed: (targetId, message) =>
-        `Failed to attach to isolated browser tab ${targetId} (${message}); ${fallbackLabel}`,
-      closeFailed: (targetId, message) =>
-        `Failed to close unused browser tab ${targetId}: ${message}`,
-    });
+    const targetConnection = await connectToNewTarget(
+      effectiveHost,
+      port,
+      url,
+      logger,
+      {
+        opened: (targetId) => `Opened isolated browser tab (target=${targetId})`,
+        openFailed: (message) =>
+          `Failed to open isolated browser tab (${message}); ${fallbackLabel}`,
+        attachFailed: (targetId, message) =>
+          `Failed to attach to isolated browser tab ${targetId} (${message}); ${fallbackLabel}`,
+        closeFailed: (targetId, message) =>
+          `Failed to close unused browser tab ${targetId}: ${message}`,
+      },
+      options?.hideWindow,
+    );
     if (targetConnection) {
       return targetConnection;
     }
@@ -1081,15 +1146,12 @@ export async function createChromePageTarget(
   port: number,
   logger: BrowserLogger,
   host?: string,
+  hideWindow = false,
 ): Promise<string | undefined> {
   const effectiveHost = host ?? "127.0.0.1";
   try {
-    const created = (await CDP.New({
-      host: effectiveHost,
-      port,
-      url: "about:blank",
-    })) as { id?: string; targetId?: string };
-    const createdTargetId = created.targetId ?? created.id;
+    const created = await createChromeTarget(effectiveHost, port, "about:blank", hideWindow);
+    const createdTargetId = created.id;
     if (!createdTargetId) {
       logger("Failed to create a replacement Chrome tab.");
       return undefined;
@@ -1108,6 +1170,7 @@ export async function ensureChromePageTargetAfterClose(
   closingTargetId: string,
   logger: BrowserLogger,
   host?: string,
+  hideWindow = false,
 ): Promise<string | undefined> {
   const effectiveHost = host ?? "127.0.0.1";
   try {
@@ -1127,7 +1190,7 @@ export async function ensureChromePageTargetAfterClose(
     const message = error instanceof Error ? error.message : String(error);
     logger(`Failed to inspect Chrome tabs before closing ${closingTargetId}: ${message}`);
   }
-  return await createChromePageTarget(port, logger, host);
+  return await createChromePageTarget(port, logger, host, hideWindow);
 }
 
 export async function closeBlankChromeTabs(
@@ -1244,7 +1307,7 @@ function buildChromeFlags(
     // Cmd-H stops macOS Chrome from compositing the page, which can swallow
     // trusted CDP clicks and retain the prompt as a draft. Keeping the window
     // off-screen avoids desktop disruption while preserving normal rendering.
-    flags.push("--window-position=-32000,-32000");
+    flags.push("--window-position=-32000,-32000", "--no-startup-window");
   }
 
   // Opt-in only: container/CI Chromium often cannot use the sandbox. Callers must

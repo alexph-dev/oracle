@@ -5,7 +5,7 @@ import type {
 } from "../sessionStore.js";
 import { randomUUID } from "node:crypto";
 import { sessionStore } from "../sessionStore.js";
-import { connectToRemoteChromeTarget } from "./chromeLifecycle.js";
+import { connectToRemoteChromeTarget, createChromePageTarget } from "./chromeLifecycle.js";
 import { resolveBrowserApprovalWait } from "./config.js";
 import { extractConversationIdFromUrl } from "./reattachHelpers.js";
 import { STOP_BUTTON_SELECTORS } from "./constants.js";
@@ -179,8 +179,14 @@ async function retireOwnedBrowserTarget(
     if (
       !targetInfos.some((target) => target.type === "page" && target.targetId !== capture.targetId)
     ) {
-      const replacement = await Target.createTarget({ url: "about:blank" });
-      if (!replacement.targetId) return;
+      const config = metadata.browser?.config;
+      const hiddenLocal = Boolean(
+        config?.hideWindow && !config.headless && !config.attachRunning && !config.remoteChrome,
+      );
+      const replacementId = hiddenLocal
+        ? await createChromePageTarget(capture.port, logger, capture.host, true)
+        : (await Target.createTarget({ url: "about:blank" })).targetId;
+      if (!replacementId) return;
     }
     if (await targetHasActiveController(metadata, capture)) return;
     lockedClaim = claimId;

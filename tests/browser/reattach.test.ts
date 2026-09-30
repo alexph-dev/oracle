@@ -594,54 +594,63 @@ describe("reattach helpers", () => {
 });
 
 describe("manual-login cookie sync recovery", () => {
-  test("invokes cookie sync while reopening an explicitly synchronized manual-login profile", async () => {
-    const profileDir = await mkdtemp(path.join(os.tmpdir(), "oracle-reattach-cookie-sync-"));
-    try {
-      const expected = new Error("stop after cookie sync");
-      const kill = vi.fn(async () => {});
-      const close = vi.fn(async () => {});
-      const launchChrome = vi.fn(async () => ({ port: 9222, kill }));
-      const connectToChrome = vi.fn(async () => ({
-        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-        Network: {},
-        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-        Page: {},
-        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-        Runtime: { enable: vi.fn() },
-        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-        DOM: { enable: vi.fn() },
-        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-        Target: {},
-        close,
-      }));
-      const syncCookies = vi.fn(async () => {
-        throw expected;
-      });
-      const logger = vi.fn() as BrowserLogger;
+  test.each([false, true])(
+    "invokes cookie sync while reopening a synchronized manual-login profile (hidden=%s)",
+    async (hideWindow) => {
+      const profileDir = await mkdtemp(path.join(os.tmpdir(), "oracle-reattach-cookie-sync-"));
+      try {
+        const expected = new Error("stop after cookie sync");
+        const kill = vi.fn(async () => {});
+        const close = vi.fn(async () => {});
+        const launchChrome = vi.fn(async () => ({ port: 9222, kill }));
+        const connectToChrome = vi.fn(async (_port, _logger, _host, hiddenTarget) => {
+          if (hideWindow && process.platform === "darwin" && !hiddenTarget) {
+            throw new Error("No inspectable targets after --no-startup-window");
+          }
+          return {
+            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+            Network: {},
+            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+            Page: {},
+            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+            Runtime: { enable: vi.fn() },
+            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+            DOM: { enable: vi.fn() },
+            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+            Target: {},
+            close,
+          };
+        });
+        const syncCookies = vi.fn(async () => {
+          throw expected;
+        });
+        const logger = vi.fn() as BrowserLogger;
 
-      await expect(
-        resumeBrowserSession(
-          { tabUrl: "https://chatgpt.com/c/abc" },
-          {
-            manualLogin: true,
-            manualLoginProfileDir: profileDir,
-            cookieSync: true,
-            manualLoginCookieSync: true,
-          },
-          logger,
-          {
-            launchChrome: launchChrome as never,
-            connectToChrome: connectToChrome as never,
-            syncCookies: syncCookies as never,
-          },
-        ),
-      ).rejects.toBe(expected);
+        await expect(
+          resumeBrowserSession(
+            { tabUrl: "https://chatgpt.com/c/abc" },
+            {
+              manualLogin: true,
+              manualLoginProfileDir: profileDir,
+              hideWindow,
+              cookieSync: true,
+              manualLoginCookieSync: true,
+            },
+            logger,
+            {
+              launchChrome: launchChrome as never,
+              connectToChrome: connectToChrome as never,
+              syncCookies: syncCookies as never,
+            },
+          ),
+        ).rejects.toBe(expected);
 
-      expect(syncCookies).toHaveBeenCalledOnce();
-      expect(close).toHaveBeenCalledOnce();
-      expect(kill).toHaveBeenCalledOnce();
-    } finally {
-      await rm(profileDir, { recursive: true, force: true });
-    }
-  });
+        expect(syncCookies).toHaveBeenCalledOnce();
+        expect(close).toHaveBeenCalledOnce();
+        expect(kill).toHaveBeenCalledOnce();
+      } finally {
+        await rm(profileDir, { recursive: true, force: true });
+      }
+    },
+  );
 });

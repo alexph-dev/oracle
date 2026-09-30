@@ -1081,6 +1081,33 @@ describe("promptComposer", () => {
     }
   });
 
+  test("sends from a background target without activating the desktop window", async () => {
+    vi.useFakeTimers();
+    try {
+      const runtime = {
+        evaluate: vi.fn(async () => ({ result: { value: { status: "point", x: 30, y: 40 } } })),
+      };
+      const input = { dispatchMouseEvent: vi.fn(async () => undefined) };
+      const page = { bringToFront: vi.fn(async () => undefined) };
+      const result = promptComposer.attemptSendButton(
+        runtime as never,
+        input as never,
+        undefined,
+        undefined,
+        undefined,
+        page as never,
+        undefined,
+        true,
+      );
+      await vi.advanceTimersByTimeAsync(350);
+      await expect(result).resolves.toBe(true);
+      expect(page.bringToFront).not.toHaveBeenCalled();
+      expect(input.dispatchMouseEvent).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("activates the target before measuring fresh trusted-click coordinates", async () => {
     vi.useFakeTimers();
     try {

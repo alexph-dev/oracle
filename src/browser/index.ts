@@ -1189,6 +1189,7 @@ async function runBrowserModeInternal(
               fallbackToDefault: !strictTabIsolation,
               retries: devtoolsRetries,
               retryDelayMs: 500,
+              hideWindow: config.hideWindow && !config.headless,
             }),
           async (connection) => {
             await connection.client.close().catch(() => undefined);
@@ -1654,6 +1655,7 @@ async function runBrowserModeInternal(
         runtime: Runtime,
         input: Input,
         page: Page,
+        background: process.platform === "darwin" && config.hideWindow && !config.headless,
         logger,
         timeoutMs: config.timeoutMs,
         inputTimeoutMs: config.inputTimeoutMs ?? undefined,
@@ -2569,6 +2571,7 @@ async function runBrowserModeInternal(
               isolatedTargetId,
               logger,
               chromeHost,
+              config.hideWindow && !config.headless,
             ),
           );
         if (!safeToClose) {
@@ -2579,7 +2582,12 @@ async function runBrowserModeInternal(
         }
         const closeConfirmed = await closeTab(chrome.port, isolatedTargetId, logger, chromeHost);
         if (!closeConfirmed && keepBrowserOpen) {
-          const replacementTargetId = await createChromePageTarget(chrome.port, logger, chromeHost);
+          const replacementTargetId = await createChromePageTarget(
+            chrome.port,
+            logger,
+            chromeHost,
+            config.hideWindow && !config.headless,
+          );
           if (!replacementTargetId) {
             logger(
               `[browser] Chrome page retention could not be verified after closing ${isolatedTargetId}.`,

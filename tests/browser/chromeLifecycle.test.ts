@@ -5,6 +5,7 @@ import path from "node:path";
 import net from "node:net";
 
 const cdpNewMock = vi.fn();
+const cdpVersionMock = vi.fn();
 const cdpCloseMock = vi.fn();
 const cdpListMock = vi.fn();
 const chromeLaunchMock = vi.fn();
@@ -13,6 +14,7 @@ const startLocalApprovalMock = vi.fn(() => stopLocalApprovalMock);
 const cdpMock = Object.assign(vi.fn(), {
   // biome-ignore lint/style/useNamingConvention: CDP API uses capitalized members.
   New: cdpNewMock,
+  Version: cdpVersionMock,
   // biome-ignore lint/style/useNamingConvention: CDP API uses capitalized members.
   Close: cdpCloseMock,
   // biome-ignore lint/style/useNamingConvention: CDP API uses capitalized members.
@@ -272,6 +274,7 @@ describe("hidden-window launch flags", () => {
 
     if (process.platform === "darwin") {
       expect(flags).toContain("--window-position=-32000,-32000");
+      expect(flags).toContain("--no-startup-window");
     } else {
       expect(flags).not.toContain("--window-position=-32000,-32000");
     }
@@ -446,6 +449,29 @@ describe("hidden-window launch flags", () => {
     }
   });
 
+  test.skipIf(process.platform !== "darwin")(
+    "never records Oracle's own off-screen window as the visible placement",
+    async () => {
+      const { positionChromeWindowOffscreen, positionChromeWindowOnscreen } =
+        await import("../../src/browser/chromeLifecycle.js");
+      const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-hidden-window-"));
+      const browser = {
+        getWindowForTarget: vi.fn().mockResolvedValue({ windowId: 11 }),
+        getWindowBounds: vi.fn().mockResolvedValue({
+          bounds: { left: -32_000, top: -32_000, width: 1280, height: 720, windowState: "normal" },
+        }),
+        setWindowBounds: vi.fn().mockResolvedValue(undefined),
+      };
+      try {
+        await positionChromeWindowOffscreen({ Browser: browser } as never, userDataDir, () => {});
+        await positionChromeWindowOnscreen({ Browser: browser } as never, userDataDir, () => {});
+        expect(browser.setWindowBounds).toHaveBeenCalledTimes(1);
+      } finally {
+        await rm(userDataDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   test("preserves an unmarked user-positioned macOS window with negative bounds", async () => {
     const { positionChromeWindowOnscreen } = await import("../../src/browser/chromeLifecycle.js");
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-visible-window-"));
@@ -521,6 +547,45 @@ describe("connectWithNewTab", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
+
+  test.skipIf(process.platform !== "darwin")(
+    "opens a rendered hidden window without taking desktop focus",
+    async () => {
+      const { connectWithNewTab } = await import("../../src/browser/chromeLifecycle.js");
+      let desktopActivated = false;
+      let renderedWindow = false;
+      const browser = {
+        Target: {
+          createTarget: vi.fn(async (options) => {
+            desktopActivated = options.focus !== false;
+            renderedWindow = options.newWindow === true && options.background !== true;
+            return { targetId: "hidden-page" };
+          }),
+        },
+        close: vi.fn(async () => undefined),
+      };
+      const page = {};
+      cdpVersionMock.mockResolvedValue({
+        webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/hidden",
+      });
+      cdpNewMock.mockImplementation(async () => {
+        desktopActivated = true;
+        return { id: "foreground-page" };
+      });
+      cdpMock.mockImplementation(async (options) =>
+        options.target === "hidden-page" ? page : browser,
+      );
+      const connection = await connectWithNewTab(9222, () => {}, "about:blank", undefined, {
+        hideWindow: true,
+        fallbackToDefault: false,
+      });
+      expect(desktopActivated).toBe(false);
+      expect(renderedWindow).toBe(true);
+      expect(connection.targetId).toBe("hidden-page");
+      expect(connection.client).toBe(page);
+      expect(browser.close).toHaveBeenCalledTimes(1);
+    },
+  );
 
   test("falls back to default target when new tab cannot be opened", async () => {
     cdpNewMock.mockRejectedValue(new Error("boom"));
