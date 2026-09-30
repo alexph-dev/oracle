@@ -117,6 +117,10 @@ If a run detaches or times out, inspect and reattach to the stored session with
 Model selection, tool exit status, or browser process text alone is not a review
 result. Failure to verify both Astra (Latest) and Pro makes the run invalid.
 
+Smoke tests of Oracle itself (updates, login, follow-up plumbing) are not
+reviews: run them with `--browser-thinking-time light` to save Pro quota, and
+use at most one Pro run only when the Pro selection path itself changed.
+
 ## File and secret safety
 
 - Use repeated `--file` arguments for files, directories, globs, and exclusions.
