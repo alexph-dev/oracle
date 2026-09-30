@@ -11,7 +11,6 @@ import {
   STOP_BUTTON_SELECTORS,
 } from "../constants.js";
 import {
-  buildConversationTurnIndexExpression,
   buildConversationTurnListExpression,
   buildLastAssistantMessageExpression,
 } from "../conversationTurns.js";
@@ -894,7 +893,7 @@ function buildCompletionVisibilityExpression(
     for (let i = turns.length - 1; i >= 0; i--) {
       if (isAssistantTurn(turns[i])) {
         lastAssistantTurn = turns[i];
-        lastAssistantIndex = ${buildConversationTurnIndexExpression("turns[i]", "i")};
+        lastAssistantIndex = i;
         break;
       }
     }
@@ -1394,7 +1393,6 @@ function buildAssistantExtractor(functionName: string): string {
     const turns = ${buildConversationTurnListExpression()};
     for (let index = turns.length - 1; index >= 0; index -= 1) {
       const turn = turns[index];
-      const turnIndex = ${buildConversationTurnIndexExpression("turn", "index")};
       if (!isAssistantTurn(turn)) {
         continue;
       }
@@ -1439,7 +1437,7 @@ function buildAssistantExtractor(functionName: string): string {
           !(style.opacity !== '' && Number(style.opacity) === 0);
       });
       if (isRetryAssistantUiError(text, retryVisible) && !readRetryThinkingActivity().strong) {
-        return { text, html, messageId, turnId, turnIndex, uiError: 'temporary_unavailable' };
+        return { text, html, messageId, turnId, turnIndex: index, uiError: 'temporary_unavailable' };
       }
       const imageOnlyChrome =
         !normalizedText ||
@@ -1449,10 +1447,10 @@ function buildAssistantExtractor(functionName: string): string {
         /^(?:reasoning\\s+|pro thinking\\s+)?thought for \\d+(?:\\.\\d+)?\\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\\s+edit$/.test(normalizedText);
       if (generatedImages.length > 0 && imageOnlyChrome) {
         const label = generatedImages.length === 1 ? 'Generated image.' : \`Generated \${generatedImages.length} images.\`;
-        return { text: label, html: messageRoot?.innerHTML ?? html, messageId, turnId, turnIndex };
+        return { text: label, html: messageRoot?.innerHTML ?? html, messageId, turnId, turnIndex: index };
       }
       if (text.trim()) {
-        return { text, html, messageId, turnId, turnIndex };
+        return { text, html, messageId, turnId, turnIndex: index };
       }
     }
     return null;
@@ -1504,7 +1502,7 @@ function buildMarkdownFallbackExtractor(minTurnLiteral?: string): string {
       // that also contains the user and falsely predates the submit baseline.
       for (let idx = turnNodes.length - 1; idx >= 0; idx -= 1) {
         const turn = turnNodes[idx];
-        if (turn === node || turn.contains?.(node)) return ${buildConversationTurnIndexExpression("turn", "idx")};
+        if (turn === node || turn.contains?.(node)) return idx;
       }
       return null;
     };

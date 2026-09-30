@@ -6,12 +6,8 @@
 
 - Browser: pin persistent manual-login launches and shared-process reuse to the `Default` Chrome subprofile, so another subprofile in the same user-data directory cannot silently take over a review.
 - Browser: reuse Browser Harness's endpoint-scoped macOS approval helper while a local browser handshake is pending; stop the helper and its native child on completion, error, or timeout.
-- Browser: retain ChatGPT's stable turn positions when older messages leave the DOM, so long follow-ups finish and save their answers instead of waiting until timeout; use the same boundary for prompt confirmation, recovery, artifacts, and Retry errors.
 - Browser: honor the current model and effort when continuing a saved conversation instead of silently restoring its parent model; verify model selection on resumed local and remote browser runs.
-- Browser: recognize Astra's `Pro`, `6 Pro`, and `6Pro` composer pills as effort controls for `Latest`, while still requiring the picker to verify the requested tier.
-- CLI: run Astra Pro browser consultations in the existing detached worker, preserving long reviews after the foreground CLI exits and supporting `--no-wait`.
-- Browser: make saved ChatGPT `--followup` sessions unarchive only their exact conversation before prompt preparation, fail closed if navigation resolves elsewhere, and keep the child conversation unarchived.
-- Browser: in ChatGPT's Chat/Work layout, where archived conversations keep their composer, unarchive saved follow-ups through the conversation header menu and confirm the menu no longer offers Unarchive.
+- Browser: make saved ChatGPT `--followup` sessions unarchive only their exact conversation (archived banner or Chat/Work header menu) before prompt preparation, fail closed if navigation resolves elsewhere, and keep the child conversation unarchived.
 
 ### Upstream
 

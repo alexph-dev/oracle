@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { readAssistantSnapshot } from "../../src/browser/actions/assistantResponse.js";
 import {
   buildAssistantExtractorForTest,
   buildAssistantSnapshotExpressionForTest,
@@ -38,119 +37,77 @@ describe("browser automation expressions", () => {
     expect(expression).toContain("thought for");
   });
 
-  test.each(
-    [0, 6, 100].flatMap((offset) => [
-      { offset, failed: false },
-      { offset, failed: true },
-    ]),
-  )(
-    "assistant capture retains the turn boundary at offset $offset (failed=$failed)",
-    async ({ offset, failed }) => {
-      const answer = failed ? "Something went wrong." : "old answer";
-      const expected = {
-        text: answer,
-        turnIndex: offset + 1,
-        ...(failed ? { uiError: "temporary_unavailable" } : {}),
-      };
-      class FakeElement {
-        readonly dataset: Record<string, string> = {};
+  test("assistant extractor indexes top-level turns instead of nested role nodes", () => {
+    class FakeElement {
+      readonly dataset: Record<string, string> = {};
 
-        constructor(
-          private readonly attributes: Record<string, string>,
-          readonly innerText = "",
-          private readonly children: FakeElement[] = [],
-        ) {}
+      constructor(
+        private readonly attributes: Record<string, string>,
+        readonly innerText = "",
+        private readonly children: FakeElement[] = [],
+      ) {}
 
-        get textContent(): string {
-          return this.innerText;
-        }
-
-        get innerHTML(): string {
-          return this.innerText;
-        }
-
-        getAttribute(name: string): string | null {
-          return this.attributes[name] ?? null;
-        }
-
-        matches(): boolean {
-          return false;
-        }
-
-        querySelector(selector: string): FakeElement | null {
-          if (selector === ASSISTANT_ROLE_SELECTOR) {
-            return (
-              this.children.find(
-                (child) => child.getAttribute("data-message-author-role") === "assistant",
-              ) ?? null
-            );
-          }
-          return null;
-        }
-
-        querySelectorAll(selector: string): FakeElement[] {
-          return selector === 'button, [role="button"]'
-            ? this.children.filter((child) => child.getAttribute("role") === "button")
-            : [];
-        }
-
-        getBoundingClientRect() {
-          return { width: 80, height: 24, top: 0, left: 0, right: 80, bottom: 24 };
-        }
+      get textContent(): string {
+        return this.innerText;
       }
 
-      const nestedUser = new FakeElement({ "data-message-author-role": "user" }, "old prompt");
-      const nestedAssistant = new FakeElement({ "data-message-author-role": "assistant" }, answer);
-      const userTurn = new FakeElement(
-        { "data-testid": `conversation-turn-${offset}` },
-        "old prompt",
-        [nestedUser],
-      );
-      const assistantTurn = new FakeElement(
-        { "data-testid": `conversation-turn-${offset + 1}` },
-        answer,
-        [nestedAssistant, ...(failed ? [new FakeElement({ role: "button" }, "Retry")] : [])],
-      );
-      const document = {
-        querySelector: () => null,
-        querySelectorAll: (selector: string) => {
-          if (selector === CONVERSATION_TURN_CONTAINER_SELECTOR) return [userTurn, assistantTurn];
-          if (selector === CONVERSATION_TURN_SELECTOR) {
-            return [userTurn, nestedUser, assistantTurn, nestedAssistant];
-          }
-          return [];
-        },
-      };
-      const window = {
-        innerHeight: 900,
-        innerWidth: 1200,
-        getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
-      };
-      const expression = buildAssistantExtractorForTest("capture");
-      const result = Function(
-        "document",
-        "HTMLElement",
-        "window",
-        `${expression}; return capture();`,
-      )(document, FakeElement, window) as { text?: string; turnIndex?: number } | null;
+      get innerHTML(): string {
+        return this.innerText;
+      }
 
-      expect(result).toMatchObject(expected);
-      const runtime = {
-        evaluate: async ({ expression }: { expression: string }) => ({
-          result: {
-            value: Function(
-              "document",
-              "HTMLElement",
-              "window",
-              `return ${expression};`,
-            )(document, FakeElement, window),
-          },
-        }),
-      };
-      expect(await readAssistantSnapshot(runtime as never, offset + 1)).toMatchObject(expected);
-      expect(await readAssistantSnapshot(runtime as never, offset + 2)).toBeNull();
-    },
-  );
+      getAttribute(name: string): string | null {
+        return this.attributes[name] ?? null;
+      }
+
+      matches(): boolean {
+        return false;
+      }
+
+      querySelector(selector: string): FakeElement | null {
+        if (selector === ASSISTANT_ROLE_SELECTOR) {
+          return (
+            this.children.find(
+              (child) => child.getAttribute("data-message-author-role") === "assistant",
+            ) ?? null
+          );
+        }
+        return null;
+      }
+
+      querySelectorAll(): FakeElement[] {
+        return [];
+      }
+    }
+
+    const nestedUser = new FakeElement({ "data-message-author-role": "user" }, "old prompt");
+    const nestedAssistant = new FakeElement(
+      { "data-message-author-role": "assistant" },
+      "old answer",
+    );
+    const userTurn = new FakeElement({ "data-testid": "conversation-turn-1" }, "old prompt", [
+      nestedUser,
+    ]);
+    const assistantTurn = new FakeElement({ "data-testid": "conversation-turn-2" }, "old answer", [
+      nestedAssistant,
+    ]);
+    const document = {
+      querySelectorAll: (selector: string) => {
+        if (selector === CONVERSATION_TURN_CONTAINER_SELECTOR) return [userTurn, assistantTurn];
+        if (selector === CONVERSATION_TURN_SELECTOR) {
+          return [userTurn, nestedUser, assistantTurn, nestedAssistant];
+        }
+        return [];
+      },
+    };
+    const expression = buildAssistantExtractorForTest("capture");
+    const result = Function(
+      "document",
+      "HTMLElement",
+      `${expression}; return capture();`,
+    )(document, FakeElement) as { text?: string; turnIndex?: number } | null;
+
+    expect(result).toMatchObject({ text: "old answer", turnIndex: 1 });
+  });
 
   test("conversation debug expression references conversation selector", () => {
     const expression = buildConversationDebugExpressionForTest();

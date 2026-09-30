@@ -34,19 +34,5 @@ export function buildConversationTurnListExpression(rootExpression = "document")
 }
 
 export function buildConversationTurnCountExpression(rootExpression = "document"): string {
-  return `(() => {
-    const turns = ${buildConversationTurnListExpression(rootExpression)};
-    return turns.reduce((count, turn, index) =>
-      Math.max(count, ${buildConversationTurnIndexExpression("turn", "index")} + 1), 0);
-  })()`;
-}
-
-/** ChatGPT virtualizes older turns; their stable ordinal survives DOM removal. */
-export function buildConversationTurnIndexExpression(node: string, fallback: string): string {
-  return `(() => {
-    const id = ${node}?.getAttribute?.('data-testid') ?? '';
-    const match = /^conversation-turn-(\\d+)$/.exec(id);
-    const parsedIndex = match ? Number(match[1]) : NaN;
-    return Number.isSafeInteger(parsedIndex) ? parsedIndex : ${fallback};
-  })()`;
+  return `(${buildConversationTurnListExpression(rootExpression)}).length`;
 }

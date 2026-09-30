@@ -345,15 +345,10 @@ function buildThinkingTimeExpression(
       Object.values(TARGET_LEVEL_TOKENS).some((tokens) =>
         tokens.some((token) => {
           // Do not use the generic matcher here: ownership needs an exact
-          // version prefix plus a known localized tier, except for the legacy
-          // bare Pro pill that predates ChatGPT's numeric Astra prefix.
+          // version prefix plus a known localized tier, not token containment.
           const tier = normalizeAstraLabel(token);
           const observed = normalizeAstraLabel(label);
-          return (
-            (tier === 'pro' && observed === tier) ||
-            observed === '6 ' + tier ||
-            observed === '6' + tier
-          );
+          return observed === '6 ' + tier || observed === '6' + tier;
         }),
       );
     const isSolModelPillForLatest = (label) =>

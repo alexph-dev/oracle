@@ -217,38 +217,6 @@ describe("promptComposer", () => {
     }
   });
 
-  test("recognizes a submitted prompt when a virtualized window stays the same size", async () => {
-    const turns = [6, 7, 8, 9, 10].map((index) => ({
-      innerText: index === 9 ? "new prompt" : "earlier content",
-      getAttribute: () => `conversation-turn-${index}`,
-    }));
-    const document = {
-      querySelector: () => null,
-      querySelectorAll: (selector: string) =>
-        selector === CONVERSATION_TURN_CONTAINER_SELECTOR ? turns : [],
-    };
-    const runtime = {
-      evaluate: async ({ expression }: { expression: string }) => ({
-        result: {
-          value: Function(
-            "document",
-            "HTMLTextAreaElement",
-            `return ${expression};`,
-          )(document, class {}),
-        },
-      }),
-    };
-    expect(
-      await promptComposer.verifyPromptCommitted(
-        runtime as never,
-        "new prompt",
-        1000,
-        undefined,
-        9,
-      ),
-    ).toBe(11);
-  });
-
   test("does not count nested broad-selector matches as new turns in a reused conversation", async () => {
     vi.useFakeTimers();
     try {

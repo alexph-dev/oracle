@@ -24,10 +24,7 @@ import {
 import { resolveBrowserApprovalWait, resolveBrowserConfig } from "./config.js";
 import { clearStaleChatGptConversationCookies, syncCookies } from "./cookies.js";
 import { CHATGPT_URL } from "./constants.js";
-import {
-  buildConversationTurnIndexExpression,
-  buildConversationTurnListExpression,
-} from "./conversationTurns.js";
+import { buildConversationTurnListExpression } from "./conversationTurns.js";
 import { cleanupStaleProfileState } from "./profileState.js";
 import { readDevToolsActivePortInfo } from "./detect.js";
 import {
@@ -569,7 +566,7 @@ async function readPromptPreviewTurnIndex(
         if (!isUser) continue;
         const text = normalize(node.innerText || node.textContent || '');
         if (text.length > 0 && (text.includes(needle) || needle.includes(text.slice(0, needle.length)))) {
-          matched = ${buildConversationTurnIndexExpression("node", "index")};
+          matched = index;
         }
       }
       return matched;

@@ -10,10 +10,7 @@ import {
   STOP_BUTTON_SELECTORS,
 } from "./constants.js";
 import { captureAssistantMarkdown, readAssistantSnapshot } from "./actions/assistantResponse.js";
-import {
-  buildConversationTurnIndexExpression,
-  buildConversationTurnListExpression,
-} from "./conversationTurns.js";
+import { buildConversationTurnListExpression } from "./conversationTurns.js";
 import { extractStableConversationIdFromUrl } from "./conversationUrl.js";
 import { delay } from "./utils.js";
 import { connectToRemoteChromeTarget, listRemoteChromeTargets } from "./chromeLifecycle.js";
@@ -265,11 +262,9 @@ function buildTabInspectionExpression(): string {
         (lastUserTurn.compareDocumentPosition(lastAssistantNode) & 4),
       );
       const lastAssistantTurnIndex = lastAssistantContainer
-        ? ${buildConversationTurnIndexExpression("lastAssistantContainer", "turns.indexOf(lastAssistantContainer)")}
+        ? turns.indexOf(lastAssistantContainer)
         : -1;
-      const lastUserTurnIndex = lastUserContainer
-        ? ${buildConversationTurnIndexExpression("lastUserContainer", "turns.indexOf(lastUserContainer)")}
-        : -1;
+      const lastUserTurnIndex = lastUserContainer ? turns.indexOf(lastUserContainer) : -1;
       const assistantOwners = assistantCandidates.map(
         (node) => turns.find((turn) => turn === node || turn.contains?.(node)) || node,
       );

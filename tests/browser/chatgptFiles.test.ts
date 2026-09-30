@@ -1198,7 +1198,7 @@ describe("collectChatGptFileArtifacts", () => {
       { markClicked: true, maxClicks: 1 },
     );
 
-    expect(fileExpression).toContain("files.push(...serializeFiles(messageRoot, ");
+    expect(fileExpression).toContain("files.push(...serializeFiles(messageRoot, index))");
     expect(fileExpression).not.toContain("if (files.length > 0) return files");
     expect(expression).toContain("/^download\\b/");
     expect(expression).not.toContain("/^download\b/");

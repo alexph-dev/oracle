@@ -182,35 +182,6 @@ describe("readAssistantGeneratedImages", () => {
     expect(images[0]?.fileId).toBe("file_real");
   });
 
-  test("scopes detached images after the current turn when all older turns are unmounted", async () => {
-    const image = (id: string, order: number) =>
-      new FakeElement(
-        "img",
-        {
-          src: `https://chatgpt.com/backend-api/estuary/content?id=file_${id}`,
-          alt: "Generated image",
-        },
-        order,
-      );
-    const elements = [
-      image("old", 1),
-      new FakeElement("section", { "data-testid": "conversation-turn-9", "data-turn": "user" }, 2),
-      image("current", 3),
-      new FakeElement(
-        "section",
-        { "data-testid": "conversation-turn-10", "data-turn": "assistant" },
-        4,
-      ),
-    ];
-    const runtime = {
-      evaluate: async ({ expression }: { expression: string }) => ({
-        result: { value: evaluateImageExpression(expression, elements) },
-      }),
-    } as unknown as ChromeClient["Runtime"];
-    const images = await readAssistantGeneratedImages(runtime, 9);
-    expect(images.map((image) => image.fileId)).toEqual(["file_current"]);
-  });
-
   test("finds generated images rendered outside assistant turn wrappers", async () => {
     const generatedImage = new FakeElement(
       "img",

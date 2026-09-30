@@ -40,41 +40,6 @@ function makeTab(overrides: Partial<ChatGptTabSummary> = {}): ChatGptTabSummary 
 }
 
 describe("liveTabs helpers", () => {
-  test("inspects stable user and assistant indices in a virtualized conversation", () => {
-    const user = new FakeElement(
-      "section",
-      { "data-testid": "conversation-turn-9", "data-turn": "user" },
-      [],
-      "Question",
-    );
-    const assistant = new FakeElement(
-      "section",
-      { "data-testid": "conversation-turn-10", "data-turn": "assistant" },
-      [],
-      "Answer",
-    );
-    const document = new FakeDocument([user, assistant]);
-    Object.assign(user, {
-      compareDocumentPosition: (node: unknown) => (node === assistant ? 4 : 0),
-    });
-    Object.assign(assistant, { compareDocumentPosition: () => 0 });
-    const result = Function(
-      "document",
-      "location",
-      "Element",
-      "window",
-      `return ${buildTabInspectionExpressionForTest()};`,
-    )(document, { href: "https://chatgpt.com/c/example" }, FakeElement, {
-      getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
-    });
-    expect(result).toMatchObject({
-      lastUserTurnIndex: 9,
-      lastAssistantTurnIndex: 10,
-      lastAssistantText: "Answer",
-      assistantFollowsLatestUser: true,
-    });
-  });
-
   test("keeps speaker labels and controls out of the raw user fingerprint text", () => {
     const text = "if active:\n  run()";
     const user = new FakeElement(

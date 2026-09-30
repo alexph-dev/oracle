@@ -8,7 +8,6 @@ import type {
 } from "./types.js";
 import { ASSISTANT_ROLE_SELECTOR } from "./constants.js";
 import {
-  buildConversationTurnIndexExpression,
   buildConversationTurnListExpression,
   buildLastAssistantMessageExpression,
 } from "./conversationTurns.js";
@@ -461,9 +460,9 @@ function buildAssistantDownloadableFilesExpression(minTurnIndex?: number): strin
     for (let index = turns.length - 1; index >= 0; index -= 1) {
       const turn = turns[index];
       if (!isAssistantTurn(turn)) continue;
-      if (MIN_TURN_INDEX >= 0 && ${buildConversationTurnIndexExpression("turn", "index")} < MIN_TURN_INDEX) continue;
+      if (MIN_TURN_INDEX >= 0 && index < MIN_TURN_INDEX) continue;
       const messageRoot = ${buildLastAssistantMessageExpression("turn")} || turn;
-      files.push(...serializeFiles(messageRoot, ${buildConversationTurnIndexExpression("turn", "index")}));
+      files.push(...serializeFiles(messageRoot, index));
     }
     return files;
   })()`;
@@ -897,7 +896,7 @@ function buildClickAssistantDownloadButtonsExpression(
     for (let index = turns.length - 1; index >= 0; index -= 1) {
       const turn = turns[index];
       if (!isAssistantTurn(turn)) continue;
-      if (MIN_TURN_INDEX >= 0 && ${buildConversationTurnIndexExpression("turn", "index")} < MIN_TURN_INDEX) continue;
+      if (MIN_TURN_INDEX >= 0 && index < MIN_TURN_INDEX) continue;
       const messageRoot = ${buildLastAssistantMessageExpression("turn")} || turn;
       const controls = Array.from(messageRoot.querySelectorAll([
         'button',

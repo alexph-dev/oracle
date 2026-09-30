@@ -3352,19 +3352,6 @@ describe("unified Intelligence picker with Advanced -> Effort submenu", () => {
     expect(dom.keys).toEqual([]);
   });
 
-  it.each(["Pro", "6 Pro", "6Pro"])(
-    "verifies Latest Pro from the slider when its composer pill reads %s",
-    async (pillLabel) => {
-      const dom = buildDirectSlider(4);
-      dom.pill.textContent = pillLabel;
-      await expect(run(dom.documentStub, "pro", "Latest")).resolves.toEqual({
-        status: "already-selected",
-        label: "Pro",
-      });
-      expect(dom.keys).toEqual([]);
-    },
-  );
-
   it("recognizes Astra Latest's exact 6-prefixed effort owner and selects Pro through the direct slider", async () => {
     const dom = buildDirectSlider(2);
     dom.pill.textContent = "6 High";
@@ -3397,23 +3384,6 @@ describe("unified Intelligence picker with Advanced -> Effort submenu", () => {
       expect(dom.keys).toEqual([]);
     },
   );
-
-  it("does not accept a Latest Pro pill when the slider cannot verify Pro", async () => {
-    const dom = buildDirectSlider(4);
-    dom.pill.textContent = "6 Pro";
-    dom.announcement.textContent = "Unknown, 5 of 5.";
-    expect((await run(dom.documentStub, "pro", "Latest")).status).toBe("selection-unverified");
-  });
-
-  it("can lower Latest effort from a Pro composer pill", async () => {
-    const dom = buildDirectSlider(4);
-    dom.pill.textContent = "6 Pro";
-    await expect(run(dom.documentStub, "extra-high", "Latest")).resolves.toEqual({
-      status: "switched",
-      label: "Extra High",
-    });
-    expect(dom.keys).toEqual(["ArrowLeft"]);
-  });
 
   it("waits for the animated keyboard owner to become visible before changing power", async () => {
     const dom = buildDirectSlider(3);

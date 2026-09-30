@@ -3,10 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ChromeClient, BrowserAttachment, BrowserLogger } from "../types.js";
 import { INPUT_SELECTORS, SEND_BUTTON_SELECTORS, UPLOAD_STATUS_SELECTORS } from "../constants.js";
-import {
-  buildConversationTurnIndexExpression,
-  buildConversationTurnListExpression,
-} from "../conversationTurns.js";
+import { buildConversationTurnListExpression } from "../conversationTurns.js";
 import { delay } from "../utils.js";
 import { logDomFailure } from "../domDebug.js";
 import { BrowserAutomationError } from "../../oracle/errors.js";
@@ -1985,7 +1982,7 @@ function buildUserTurnAttachmentExpression(options: {
       return { ok: false, conversationMismatch: true };
     }
     const turns = ${buildConversationTurnListExpression()};
-    const userTurns = turns.map((node, index) => ({ node, index: ${buildConversationTurnIndexExpression("node", "index")} })).filter(({ node }) => {
+    const userTurns = turns.map((node, index) => ({ node, index })).filter(({ node }) => {
       const attr = (node.getAttribute('data-message-author-role') || (node.getAttribute?.('data-content-search-unit-key') || node.getAttribute?.('data-chatgpt-search-unit-key'))?.split(':').at(-1) || node.getAttribute('data-turn') || node.dataset?.turn || '').toLowerCase();
       if (attr === 'user') return true;
       return Boolean(node.querySelector(':is([data-message-author-role="user"], [data-content-search-unit-key$=":user"], [data-chatgpt-search-unit-key$=":user"])'));

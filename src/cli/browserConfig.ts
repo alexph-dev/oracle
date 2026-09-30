@@ -159,7 +159,6 @@ export function normalizeChatGptModelForBrowser(model: ModelName): ModelName {
 const GPT6_ALIAS_PATTERN = /^gpt[-_ ]?6(?:[-_ ](?:astra|pro))?$/;
 const GPT6_PRO_ALIAS_PATTERN = /^gpt[-_ ]?6[-_ ]pro$/;
 
-// The -pro alias also selects the Pro power tier by default (see resolveDefaultBrowserThinkingTime).
 export function isGpt6Alias(model: string | undefined): boolean {
   const normalized = model?.trim().toLowerCase() ?? "";
   return normalized === "latest" || GPT6_ALIAS_PATTERN.test(normalized);

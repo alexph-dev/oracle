@@ -99,42 +99,6 @@ describe("shouldDetachSession", () => {
     expect(result).toBe(false);
   });
 
-  test.each([true, false])(
-    "isolates Astra Pro browser runs while wait preference is %s",
-    (waitPreference) => {
-      expect(
-        shouldDetachSession({
-          engine: "browser",
-          model: "gpt-6-pro",
-          waitPreference,
-          disableDetachEnv: false,
-        }),
-      ).toBe(true);
-    },
-  );
-
-  test("honors explicit detach suppression for Astra Pro", () => {
-    expect(
-      shouldDetachSession({
-        engine: "browser",
-        model: "gpt-6-pro",
-        waitPreference: false,
-        disableDetachEnv: true,
-      }),
-    ).toBe(false);
-  });
-
-  test("does not treat the browser-only Astra Pro alias as an API Pro model", () => {
-    expect(
-      shouldDetachSession({
-        engine: "api",
-        model: "gpt-6-pro",
-        waitPreference: false,
-        disableDetachEnv: false,
-      }),
-    ).toBe(false);
-  });
-
   test("stops the detached worker on explicit cancellation", () => {
     const kill = vi.fn();
 

@@ -9,10 +9,7 @@ import {
   FINISHED_ACTIONS_SELECTOR,
   STOP_BUTTON_SELECTOR,
 } from "../constants.js";
-import {
-  buildConversationTurnIndexExpression,
-  buildConversationTurnListExpression,
-} from "../conversationTurns.js";
+import { buildConversationTurnListExpression } from "../conversationTurns.js";
 import { delay } from "../utils.js";
 import { isDeepResearchIncompleteText } from "../deepResearchResult.js";
 import { buildClickDispatcher } from "./domEvents.js";
@@ -854,7 +851,7 @@ async function readDeepResearchTargetOwnerTurnIndex(
           functionDeclaration: `function() {
             const turns = ${buildConversationTurnListExpression()};
             const index = turns.findIndex((turn) => turn === this || turn.contains?.(this));
-            return index >= 0 ? ${buildConversationTurnIndexExpression("turns[index]", "index")} : null;
+            return index >= 0 ? index : null;
           }`,
           returnByValue: true,
         },
@@ -1220,7 +1217,7 @@ function buildDeepResearchCompletionPollExpression(minTurnIndex: number): string
     const conversationTurns = ${buildConversationTurnListExpression()};
     const allAssistantTurns = Array.from(document.querySelectorAll(':is([data-message-author-role="assistant"], [data-content-search-unit-key$=":assistant"], [data-chatgpt-search-unit-key$=":assistant"]), [data-turn="assistant"]'));
     const scopedTurns = scopedToNewTurns
-      ? conversationTurns.filter((turn, index) => ${buildConversationTurnIndexExpression("turn", "index")} >= MIN_TURN_INDEX).filter(isAssistantTurn)
+      ? conversationTurns.slice(MIN_TURN_INDEX).filter(isAssistantTurn)
       : allAssistantTurns;
     const lastTurn = scopedTurns[scopedTurns.length - 1] || (scopedToNewTurns ? null : allAssistantTurns[allAssistantTurns.length - 1]);
     const text = (lastTurn?.textContent || '').trim();
