@@ -185,7 +185,8 @@ describe("ensureChatGptConversationUnarchived", () => {
         .mockResolvedValueOnce({ result: { value: { status: "waiting" } } })
         .mockResolvedValueOnce({ result: { value: { status: "ready" } } })
         .mockResolvedValueOnce({ result: { value: { status: "ready" } } })
-        .mockResolvedValueOnce({ result: { value: { status: "ready" } } }),
+        .mockResolvedValueOnce({ result: { value: { status: "ready" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "not-archived" } } }),
     };
     let time = 0;
     await expect(
@@ -202,7 +203,50 @@ describe("ensureChatGptConversationUnarchived", () => {
         },
       ),
     ).resolves.toBeUndefined();
-    expect(runtime.evaluate).toHaveBeenCalledTimes(5);
+    expect(runtime.evaluate).toHaveBeenCalledTimes(6);
+  });
+
+  test("unarchives from the conversation menu when the composer stays visible", async () => {
+    const logger = vi.fn();
+    const ready = { result: { value: { status: "ready" } } };
+    const runtime = {
+      evaluate: vi
+        .fn()
+        .mockResolvedValueOnce(ready)
+        .mockResolvedValueOnce(ready)
+        .mockResolvedValueOnce(ready)
+        .mockResolvedValueOnce({ result: { value: { status: "unarchived" } } })
+        .mockResolvedValueOnce({ result: { value: { status: "not-archived" } } }),
+    };
+    await ensureChatGptConversationUnarchived(
+      runtime as never,
+      logger as never,
+      "https://chatgpt.com/c/abc",
+      1000,
+      { sleep: async () => {} },
+    );
+    expect(logger).toHaveBeenCalledWith(expect.stringContaining("exact saved"));
+  });
+
+  test("fails closed when the conversation menu still offers Unarchive", async () => {
+    const ready = { result: { value: { status: "ready" } } };
+    const runtime = {
+      evaluate: vi
+        .fn()
+        .mockResolvedValueOnce(ready)
+        .mockResolvedValueOnce(ready)
+        .mockResolvedValueOnce(ready)
+        .mockResolvedValue({ result: { value: { status: "unarchived" } } }),
+    };
+    await expect(
+      ensureChatGptConversationUnarchived(
+        runtime as never,
+        vi.fn() as never,
+        "https://chatgpt.com/c/abc",
+        1000,
+        { sleep: async () => {} },
+      ),
+    ).rejects.toThrow(/unarchive-not-confirmed/);
   });
 
   test("does not accept a transient composer before the archived state hydrates", async () => {

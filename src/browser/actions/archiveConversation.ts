@@ -7,6 +7,11 @@ import type {
 } from "../types.js";
 import { extractStableConversationIdFromUrl } from "../conversationUrl.js";
 import { isRecoverableChatGptConversationUrl } from "../reattachability.js";
+import {
+  PRE_HYDRATION_PROMPT_SELECTOR,
+  PROMPT_FALLBACK_SELECTOR,
+  PROMPT_PRIMARY_SELECTOR,
+} from "../constants.js";
 
 export async function ensureChatGptConversationUnarchived(
   Runtime: ChromeClient["Runtime"],
@@ -58,7 +63,41 @@ export async function ensureChatGptConversationUnarchived(
     new Set(["ready", "unarchive-control"]),
     "composer-or-unarchive-control-timeout",
   );
-  if (initialState === "ready") return;
+  if (initialState === "ready") {
+    // ChatGPT's Chat/Work layout keeps the composer on archived conversations and only
+    // exposes Unarchive in the conversation header menu.
+    const unarchiveFromMenu = async () => {
+      const evaluated = await Runtime.evaluate({
+        expression: buildMenuUnarchiveExpression(expectedConversationId as string),
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      return (
+        evaluated.result?.value as
+          | { status: "not-archived" | "unarchived" | "menu-missing" | "url-mismatch" }
+          | undefined
+      )?.status;
+    };
+    const menuStatus = await unarchiveFromMenu();
+    if (menuStatus === "url-mismatch") {
+      throw new Error(
+        "Unable to unarchive the saved ChatGPT conversation (conversation-url-mismatch).",
+      );
+    }
+    if (menuStatus !== "unarchived") return;
+    let confirmed = false;
+    for (let attempt = 0; attempt < 6 && !confirmed; attempt += 1) {
+      await sleep(800);
+      confirmed = (await unarchiveFromMenu()) === "not-archived";
+    }
+    if (!confirmed) {
+      throw new Error(
+        "Unable to unarchive the saved ChatGPT conversation (unarchive-not-confirmed).",
+      );
+    }
+    logger("[browser] Unarchived the exact saved ChatGPT conversation for follow-up.");
+    return;
+  }
 
   const clicked = await Runtime.evaluate({
     expression: buildClickUnarchiveExpression(expectedConversationId as string),
@@ -92,12 +131,13 @@ function buildInspectConversationExpression(expectedConversationId: string): str
       return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
     };
     const composerReady = () => Array.from(document.querySelectorAll([
-      '#prompt-textarea',
+      ${JSON.stringify(PROMPT_PRIMARY_SELECTOR)},
       '[data-testid="prompt-textarea"]',
       'textarea[data-id="prompt-textarea"]',
-      'textarea[name="prompt-textarea"]',
+      ${JSON.stringify(PROMPT_FALLBACK_SELECTOR)},
     ].join(','))).some((element) => {
       if (!visible(element) || element.getAttribute('aria-disabled') === 'true') return false;
+      if (element.matches(${JSON.stringify(PRE_HYDRATION_PROMPT_SELECTOR)})) return false;
       if (element instanceof HTMLTextAreaElement) return !element.disabled && !element.readOnly;
       return element.isContentEditable && element.getAttribute('contenteditable') !== 'false';
     });
@@ -157,6 +197,54 @@ function buildUnarchiveLabelPredicate(
         ${labelExpression}.includes('przywróć') ||
         ${labelExpression}.includes('przywroc')
       ))`;
+}
+
+function buildMenuUnarchiveExpression(expectedConversationId: string): string {
+  const expected = JSON.stringify(expectedConversationId);
+  const unarchiveLabelPredicate = buildUnarchiveLabelPredicate("text", "false");
+  return `(async () => {
+    const expectedId = ${expected};
+    const conversationId = location.pathname.match(/\\/c\\/([a-zA-Z0-9-]+)(?=[/?#]|$)/)?.[1] ?? null;
+    if (conversationId !== expectedId) return { status: 'url-mismatch' };
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const visible = (element) => {
+      if (!(element instanceof HTMLElement)) return false;
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    };
+    const label = (element) => [element.getAttribute?.('aria-label'), element.getAttribute?.('title'), element.textContent]
+      .filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const isUnarchiveLabel = (text) => ${unarchiveLabelPredicate};
+    const press = (element) => {
+      const rect = element.getBoundingClientRect();
+      const init = { bubbles: true, cancelable: true, view: window, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2, button: 0 };
+      element.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      element.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
+      element.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      element.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
+      element.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
+    };
+    const menuButton = Array.from(document.querySelectorAll('button[aria-haspopup="menu"]'))
+      .filter(visible)
+      .map((element) => ({ element, text: label(element), rect: element.getBoundingClientRect() }))
+      .filter(({ text, rect }) =>
+        (text === 'more' || text.includes('conversation options') || text === 'その他' || text.includes('会話オプション') || text.includes('więcej')) &&
+        rect.top < 180 && rect.right > window.innerWidth - 420)
+      .sort((a, b) => b.rect.right - a.rect.right)[0]?.element;
+    if (!menuButton) return { status: 'menu-missing' };
+    press(menuButton);
+    await sleep(400);
+    const items = Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"]')).filter(visible);
+    const unarchive = items.find((element) => isUnarchiveLabel(label(element)));
+    if (!unarchive) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await sleep(150);
+      return { status: 'not-archived' };
+    }
+    press(unarchive);
+    return { status: 'unarchived' };
+  })()`;
 }
 
 function buildArchivedPagePredicate(pageTextExpression: string): string {
