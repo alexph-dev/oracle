@@ -4,7 +4,7 @@
 
 ### Local integration fixes
 
-- Browser: keep macOS hidden-window runs in the background at launch, tab creation, submission and cleanup, while preserving off-screen rendering and normal visible launches.
+- Browser: create macOS hidden-window runs minimized without activation, using focus emulation for input; negative off-screen coordinates are clamped onto the desktop by Chrome. Preserve normal visible launches and recoverable responses.
 
 - Browser: pin persistent manual-login launches and shared-process reuse to the `Default` Chrome subprofile, so another subprofile in the same user-data directory cannot silently take over a review.
 - Browser: reuse Browser Harness's endpoint-scoped macOS approval helper while a local browser handshake is pending; stop the helper and its native child on completion, error, or timeout.

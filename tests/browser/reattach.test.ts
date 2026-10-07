@@ -618,6 +618,11 @@ describe("manual-login cookie sync recovery", () => {
             DOM: { enable: vi.fn() },
             // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
             Target: {},
+            Browser: {
+              getWindowForTarget: vi.fn(async () => ({ windowId: 1 })),
+              getWindowBounds: vi.fn(async () => ({ bounds: { windowState: "minimized" } })),
+              setWindowBounds: vi.fn(async () => {}),
+            },
             close,
           };
         });

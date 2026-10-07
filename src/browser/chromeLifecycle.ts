@@ -211,7 +211,7 @@ function launchedChromeFromLauncher(launcher: Launcher): LaunchedChrome {
   };
 }
 
-export async function positionChromeWindowOffscreen(
+export async function minimizeChromeWindow(
   client: ChromeClient,
   userDataDir: string,
   logger: BrowserLogger,
@@ -225,25 +225,25 @@ export async function positionChromeWindowOffscreen(
     const { windowId } = await client.Browser.getWindowForTarget();
     if (!(await readSavedChromeWindowState(userDataDir))) {
       const { bounds } = await client.Browser.getWindowBounds({ windowId });
-      // Hidden targets open directly off-screen; that is not a placement to restore.
-      if (!isOracleOffscreenBounds(bounds)) {
+      // Hidden targets start minimized; neither that nor legacy off-screen
+      // placement is a visible position to restore.
+      if (bounds.windowState !== "minimized" && !isOracleOffscreenBounds(bounds)) {
         await writeSavedChromeWindowState(userDataDir, bounds);
         savedState = true;
       }
     }
     await client.Browser.setWindowBounds({
       windowId,
-      bounds: { left: -32_000, top: -32_000, windowState: "normal" },
+      bounds: { windowState: "minimized" },
     });
   } catch (error) {
     if (savedState) {
       await rm(chromeWindowStatePath(userDataDir), { force: true }).catch(() => undefined);
     }
     const message = error instanceof Error ? error.message : String(error);
-    logger(`Failed to position Chrome window off-screen: ${message}`);
-    return;
+    throw new Error(`Failed to minimize Chrome window: ${message}`, { cause: error });
   }
-  logger("Chrome window positioned off-screen");
+  logger("Chrome window minimized");
 }
 
 function isOracleOffscreenBounds(bounds: Protocol.Browser.Bounds): boolean {
@@ -867,8 +867,8 @@ async function createChromeTarget(
   hideWindow: boolean,
 ): Promise<{ id: string }> {
   if (hideWindow && process.platform === "darwin") {
-    // /json/new activates its window. Use the browser protocol to create a
-    // selected, composited tab in its own off-screen window without activation.
+    // /json/new activates its window. Native minimization is reliable on macOS;
+    // negative positions are clamped back onto a display by Chrome.
     const version = await CDP.Version({ host, port });
     if (!version.webSocketDebuggerUrl) throw new Error("Chrome browser endpoint unavailable");
     const browser = await CDP({ target: version.webSocketDebuggerUrl, local: true });
@@ -878,8 +878,7 @@ async function createChromeTarget(
         newWindow: true,
         background: false,
         focus: false,
-        left: -32_000,
-        top: -32_000,
+        windowState: "minimized",
         width: 1280,
         height: 720,
       });
@@ -1304,10 +1303,8 @@ function buildChromeFlags(
   if (headless) {
     flags.push("--headless=new");
   } else if (hideWindow && process.platform === "darwin") {
-    // Cmd-H stops macOS Chrome from compositing the page, which can swallow
-    // trusted CDP clicks and retain the prompt as a draft. Keeping the window
-    // off-screen avoids desktop disruption while preserving normal rendering.
-    flags.push("--window-position=-32000,-32000", "--no-startup-window");
+    // Create minimized windows explicitly over CDP, without a startup window.
+    flags.push("--no-startup-window");
   }
 
   // Opt-in only: container/CI Chromium often cannot use the sandbox. Callers must

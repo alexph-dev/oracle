@@ -268,12 +268,11 @@ describe("hidden-window launch flags", () => {
     }
   });
 
-  test("keeps macOS Chrome rendered in an off-screen window", async () => {
+  test("suppresses the startup window for hidden macOS launches", async () => {
     const { buildChromeFlagsForTest } = await import("../../src/browser/chromeLifecycle.js");
     const flags = buildChromeFlagsForTest(false, undefined, true);
 
     if (process.platform === "darwin") {
-      expect(flags).toContain("--window-position=-32000,-32000");
       expect(flags).toContain("--no-startup-window");
     } else {
       expect(flags).not.toContain("--window-position=-32000,-32000");
@@ -400,7 +399,7 @@ describe("hidden-window launch flags", () => {
             windowState: "normal",
           },
         });
-        expect(launchFlags).toContain("--window-position=-32000,-32000");
+        expect(launchFlags).toContain("--no-startup-window");
       } finally {
         await rm(userDataDir, { recursive: true, force: true });
       }
@@ -408,7 +407,7 @@ describe("hidden-window launch flags", () => {
   );
 
   test("restores the exact pre-hide bounds for a persistent macOS window", async () => {
-    const { positionChromeWindowOffscreen, positionChromeWindowOnscreen } =
+    const { minimizeChromeWindow, positionChromeWindowOnscreen } =
       await import("../../src/browser/chromeLifecycle.js");
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-window-state-"));
     const browser = {
@@ -421,11 +420,7 @@ describe("hidden-window launch flags", () => {
     const logger = vi.fn();
 
     try {
-      await positionChromeWindowOffscreen(
-        { Browser: browser } as never,
-        userDataDir,
-        logger as never,
-      );
+      await minimizeChromeWindow({ Browser: browser } as never, userDataDir, logger as never);
       await positionChromeWindowOnscreen(
         { Browser: browser } as never,
         userDataDir,
@@ -435,7 +430,7 @@ describe("hidden-window launch flags", () => {
       if (process.platform === "darwin") {
         expect(browser.setWindowBounds).toHaveBeenNthCalledWith(1, {
           windowId: 7,
-          bounds: { left: -32_000, top: -32_000, windowState: "normal" },
+          bounds: { windowState: "minimized" },
         });
         expect(browser.setWindowBounds).toHaveBeenNthCalledWith(2, {
           windowId: 7,
@@ -452,7 +447,7 @@ describe("hidden-window launch flags", () => {
   test.skipIf(process.platform !== "darwin")(
     "never records Oracle's own off-screen window as the visible placement",
     async () => {
-      const { positionChromeWindowOffscreen, positionChromeWindowOnscreen } =
+      const { minimizeChromeWindow, positionChromeWindowOnscreen } =
         await import("../../src/browser/chromeLifecycle.js");
       const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-hidden-window-"));
       const browser = {
@@ -463,7 +458,7 @@ describe("hidden-window launch flags", () => {
         setWindowBounds: vi.fn().mockResolvedValue(undefined),
       };
       try {
-        await positionChromeWindowOffscreen({ Browser: browser } as never, userDataDir, () => {});
+        await minimizeChromeWindow({ Browser: browser } as never, userDataDir, () => {});
         await positionChromeWindowOnscreen({ Browser: browser } as never, userDataDir, () => {});
         expect(browser.setWindowBounds).toHaveBeenCalledTimes(1);
       } finally {
@@ -500,7 +495,7 @@ describe("hidden-window launch flags", () => {
   });
 
   test("restores a pre-hide maximized macOS window without forcing normal bounds", async () => {
-    const { positionChromeWindowOffscreen, positionChromeWindowOnscreen } =
+    const { minimizeChromeWindow, positionChromeWindowOnscreen } =
       await import("../../src/browser/chromeLifecycle.js");
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-maximized-window-"));
     const browser = {
@@ -511,11 +506,7 @@ describe("hidden-window launch flags", () => {
     const logger = vi.fn();
 
     try {
-      await positionChromeWindowOffscreen(
-        { Browser: browser } as never,
-        userDataDir,
-        logger as never,
-      );
+      await minimizeChromeWindow({ Browser: browser } as never, userDataDir, logger as never);
       await positionChromeWindowOnscreen(
         { Browser: browser } as never,
         userDataDir,
@@ -554,11 +545,13 @@ describe("connectWithNewTab", () => {
       const { connectWithNewTab } = await import("../../src/browser/chromeLifecycle.js");
       let desktopActivated = false;
       let renderedWindow = false;
+      let windowState: string | undefined;
       const browser = {
         Target: {
           createTarget: vi.fn(async (options) => {
             desktopActivated = options.focus !== false;
             renderedWindow = options.newWindow === true && options.background !== true;
+            windowState = options.windowState;
             return { targetId: "hidden-page" };
           }),
         },
@@ -581,6 +574,7 @@ describe("connectWithNewTab", () => {
       });
       expect(desktopActivated).toBe(false);
       expect(renderedWindow).toBe(true);
+      expect(windowState).toBe("minimized");
       expect(connection.targetId).toBe("hidden-page");
       expect(connection.client).toBe(page);
       expect(browser.close).toHaveBeenCalledTimes(1);

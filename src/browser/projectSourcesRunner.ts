@@ -6,7 +6,7 @@ import {
   closeTab,
   connectWithNewTab,
   launchChrome,
-  positionChromeWindowOffscreen,
+  minimizeChromeWindow,
   positionChromeWindowOnscreen,
   registerTerminationHooks,
   DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
@@ -256,7 +256,7 @@ export async function runBrowserProjectSources(
     }
     await Promise.all(domainEnablers);
     if (!config.headless && config.hideWindow) {
-      await positionChromeWindowOffscreen(client, userDataDir, logger);
+      await minimizeChromeWindow(client, userDataDir, logger);
     } else if (!config.headless) {
       await positionChromeWindowOnscreen(client, userDataDir, logger);
     }

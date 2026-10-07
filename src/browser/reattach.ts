@@ -16,7 +16,7 @@ import type { BrowserLogger, ChromeClient } from "./types.js";
 import {
   launchChrome,
   connectToChrome,
-  positionChromeWindowOffscreen,
+  minimizeChromeWindow,
   positionChromeWindowOnscreen,
   connectToRemoteChromeTarget,
   listRemoteChromeTargets,
@@ -441,7 +441,7 @@ async function resumeBrowserSessionViaNewChrome(
       await DOM.enable();
     }
     if (!resolved.headless && resolved.hideWindow) {
-      await positionChromeWindowOffscreen(client, userDataDir, logger);
+      await minimizeChromeWindow(client, userDataDir, logger);
     } else if (!resolved.headless) {
       await positionChromeWindowOnscreen(client, userDataDir, logger);
     }

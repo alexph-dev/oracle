@@ -23,7 +23,7 @@ import type {
 import {
   launchChrome,
   registerTerminationHooks,
-  positionChromeWindowOffscreen,
+  minimizeChromeWindow,
   positionChromeWindowOnscreen,
   connectToRemoteChrome,
   connectWithNewTab,
@@ -684,6 +684,7 @@ function shouldCloseOwnedRunTargetAfterRun(options: {
   runStatus: "attempted" | "complete" | "cancelled";
   ownsTarget: boolean;
   keepBrowser: boolean;
+  failedBeforeNavigation?: boolean;
   closeOwnedTabOnComplete?: boolean;
   closeOwnedTabOnCancel?: boolean;
 }): boolean {
@@ -691,7 +692,8 @@ function shouldCloseOwnedRunTargetAfterRun(options: {
     options.ownsTarget &&
     ((options.runStatus === "cancelled" &&
       (options.closeOwnedTabOnCancel ?? !options.keepBrowser)) ||
-      (options.runStatus === "complete" &&
+      ((options.runStatus === "complete" ||
+        (options.runStatus === "attempted" && Boolean(options.failedBeforeNavigation))) &&
         (Boolean(options.closeOwnedTabOnComplete) || !options.keepBrowser)))
   );
 }
@@ -1145,6 +1147,7 @@ async function runBrowserModeInternal(
   let client: ChromeClient | null = null;
   let isolatedTargetId: string | null = null;
   let ownsTarget = true;
+  let navigationStarted = false;
   const startedAt = Date.now();
   let answerText = "";
   let answerMarkdown = "";
@@ -1278,7 +1281,7 @@ async function runBrowserModeInternal(
     await Promise.all(domainEnablers);
     if (config.browserTabRef) await claimBrowserTarget(Runtime, targetClaimId);
     if (!config.headless && config.hideWindow) {
-      await positionChromeWindowOffscreen(client, userDataDir, logger);
+      await minimizeChromeWindow(client, userDataDir, logger);
     } else if (!config.headless) {
       // Persistent profiles can retain bounds from a prior hidden run. Visible
       // local runs must actively restore the Oracle-owned Chrome window.
@@ -1365,6 +1368,9 @@ async function runBrowserModeInternal(
       );
     }
 
+    // After navigation starts, ChatGPT may restore a draft or an in-flight turn.
+    // Only a newly owned target that never reached this point is safe on failure.
+    navigationStarted = true;
     if (config.browserTabRef) {
       if (isResumingConversation) {
         await raceWithDisconnect(
@@ -2529,13 +2535,14 @@ async function runBrowserModeInternal(
       } catch {
         // ignore
       }
-      // Close the isolated tab once the response has been fully captured to prevent
-      // tab accumulation across repeated runs. Keep the tab open on incomplete runs
-      // so reattach can recover the response.
+      // Failed targets are disposable only before navigation; later failures may
+      // contain a draft or an unconfirmed submission needed for recovery.
       const shouldCloseOwnedRunTarget = shouldCloseOwnedRunTargetAfterRun({
         runStatus,
         ownsTarget,
         keepBrowser: effectiveKeepBrowser,
+        failedBeforeNavigation:
+          !navigationStarted && !connectionClosedUnexpectedly && !preserveBrowserOnError,
         closeOwnedTabOnComplete: options.closeOwnedTabOnComplete,
         closeOwnedTabOnCancel: options.closeOwnedTabOnCancel,
       });
@@ -2576,7 +2583,7 @@ async function runBrowserModeInternal(
           );
         if (!safeToClose) {
           logger(
-            `[browser] Leaving completed browser tab open because Chrome has no replacement page target.`,
+            `[browser] Leaving browser tab open because Chrome has no replacement page target.`,
           );
           return;
         }
@@ -2948,6 +2955,8 @@ async function runRemoteBrowserMode(
   let researchPlan: BrowserResearchPlanMetadata | undefined;
   let attachedExistingTab = false;
   let ownsTarget = true;
+  let navigationStarted = false;
+  let preserveBrowserOnError = false;
   let conversationUrlMonitor: ConversationUrlMonitor | null = null;
   const runtimeHintCb = options.runtimeHintCb;
   const emitRuntimeHint = async () => {
@@ -3111,6 +3120,8 @@ async function runRemoteBrowserMode(
       ],
     });
 
+    // Preserve possible restored drafts and responses from the first navigation.
+    navigationStarted = true;
     if (config.resumeConversationUrl) {
       await navigateToChatGPT(Page, Runtime, config.resumeConversationUrl, logger);
     } else if (!attachedExistingTab) {
@@ -3938,6 +3949,7 @@ async function runRemoteBrowserMode(
     const socketClosed = connectionClosedUnexpectedly || isWebSocketClosureError(normalizedError);
     connectionClosedUnexpectedly = connectionClosedUnexpectedly || socketClosed;
 
+    preserveBrowserOnError = shouldPreserveBrowserOnError(normalizedError, config.headless);
     if (!socketClosed) {
       logger(`Failed to complete ChatGPT run: ${normalizedError.message}`);
       if ((config.debug || process.env.CHATGPT_DEVTOOLS_TRACE === "1") && normalizedError.stack) {
@@ -3985,6 +3997,8 @@ async function runRemoteBrowserMode(
         runStatus,
         ownsTarget,
         keepBrowser: keepRemoteBrowser,
+        failedBeforeNavigation:
+          !navigationStarted && !connectionClosedUnexpectedly && !preserveBrowserOnError,
         closeOwnedTabOnComplete: options.closeOwnedTabOnComplete,
         closeOwnedTabOnCancel: options.closeOwnedTabOnCancel,
       });

@@ -75,10 +75,7 @@ export function describeBrowserControlPlan(config: BrowserControlConfig = {}): B
 
   if (config.hideWindow) {
     guidance.push(
-      "On macOS, Oracle launches Chrome off-screen without activation while keeping the page rendered.",
-    );
-    guidance.push(
-      "For the calmest shared-desktop flow, prefer --browser-attach-running or --remote-chrome.",
+      "On macOS, Oracle creates minimized Chrome windows without activation and uses focus emulation for input.",
     );
     return {
       mode: "hidden-window",
