@@ -13,6 +13,8 @@ import { delay } from "../utils.js";
 
 const LEGACY_PRO_VERSION_WORD_TOKENS = ["5 4", "5 2", "5 1", "5 0", "gpt 5 pro"] as const;
 const LEGACY_PRO_VERSION_COMPACT_TOKENS = ["gpt54", "gpt52", "gpt51", "gpt50"] as const;
+// Exact model-radio labels for GPT-6 Astra; effort and variant labels are separate.
+const LATEST_MODEL_LABELS = ["Latest", "GPT-6", "最新", "최신"] as const;
 
 type ModelSelectionResult =
   | { status: "already-selected"; label?: string | null }
@@ -150,13 +152,8 @@ function assertResolvedModelSelection(desiredModel: string, resolvedLabel: strin
   const normalizedDesired = normalizeResolvedModelLabel(desired);
   const normalizedResolved = normalizeResolvedModelLabel(resolved);
   if (desired === "latest") {
-    // The advanced radio is localized, but only the documented exact labels are
-    // evidence of GPT-6 Astra. Do not let a generic picker result verify Latest.
-    if (
-      resolvedLabel.normalize("NFC").trim() === "Latest" ||
-      resolvedLabel.normalize("NFC").trim() === "最新" ||
-      resolvedLabel.normalize("NFC").trim() === "최신"
-    ) {
+    // Preserve the observed model name while rejecting effort-only or variant labels.
+    if (LATEST_MODEL_LABELS.some((label) => label === resolvedLabel.normalize("NFC").trim())) {
       return;
     }
     throw new Error(
@@ -282,12 +279,11 @@ function buildModelSelectionExpression(
     // "6 Pro" / "6 High"…, while GPT-5.6 Sol's reads "5.6 Pro". Declared up front: getResolvedLabel
     // runs on the picker-less path before the selection helpers below are initialized.
     const targetIsLatest = normalizedTarget === 'latest';
-    // ChatGPT localizes the Latest radio itself (for example, Japanese "最新") but
-    // keeps the GPT-6 composer pill numeric. Keep this allow-list exact so GPT-5.6
-    // Sol or an arbitrary localized menu row can never satisfy a Latest request.
+    // ChatGPT also names the Latest radio GPT-6. Keep the allow-list exact so
+    // Sol, future versions, and effort labels cannot satisfy a Latest request.
     const isLatestModelLabel = (value) => {
       const label = String(value ?? '').normalize('NFC').trim();
-      return label === 'Latest' || label === '最新' || label === '최신';
+      return ${JSON.stringify(LATEST_MODEL_LABELS)}.includes(label);
     };
     const normalizedTokens = Array.from(new Set([normalizedTarget, ...LABEL_TOKENS]))
       .map((token) => normalizeText(token))
@@ -1572,9 +1568,7 @@ function buildModelMatchersLiteral(targetModel: string): {
     testIdTokens.add("gpt56");
   }
   if (base === "latest") {
-    // Exact Japanese and Korean labels for the advanced-model Latest radio.
-    push("最新", labelTokens);
-    push("최신", labelTokens);
+    for (const label of LATEST_MODEL_LABELS) push(label, labelTokens);
   }
   // Numeric variations (5.5 <-> 55 <-> gpt-5-5)
   if (base.includes("5.5") || base.includes("5-5") || base.includes("55")) {

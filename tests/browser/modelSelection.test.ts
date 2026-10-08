@@ -1371,7 +1371,7 @@ describe("browser model selection matchers", () => {
     );
   });
 
-  it.each(["最新", "최신"])(
+  it.each(["GPT-6", "最新", "최신"])(
     "matches the exact localized Latest radio %s without accepting GPT-5.6 Sol",
     async (label) => {
       const { labelTokens } = buildModelMatchersLiteralForTest("Latest");
@@ -1388,6 +1388,19 @@ describe("browser model selection matchers", () => {
     },
   );
 
+  it("verifies the checked GPT-6 radio behind an effort-only composer pill", async () => {
+    const result = evaluateImmediateModelSelectionExpression("Latest", "Pro", "", "", "GPT-6");
+    expect(result).toEqual({ status: "already-selected", label: "GPT-6" });
+    const Runtime = { evaluate: vi.fn().mockResolvedValue({ result: { value: result } }) };
+    await expect(ensureModelSelection(Runtime as never, "Latest", () => {})).resolves.toMatchObject(
+      {
+        requestedModel: "Latest",
+        resolvedLabel: "GPT-6",
+        verified: true,
+      },
+    );
+  });
+
   it("accepts only exact localized Latest evidence after selection", () => {
     expect(() => assertResolvedModelSelectionForTest("Latest", "最新")).not.toThrow();
     expect(() => assertResolvedModelSelectionForTest("Latest", "최신")).not.toThrow();
@@ -1395,6 +1408,12 @@ describe("browser model selection matchers", () => {
       /requires GPT-6 Astra/,
     );
     expect(() => assertResolvedModelSelectionForTest("Latest", "Latest")).not.toThrow();
+    expect(() => assertResolvedModelSelectionForTest("Latest", "GPT-6")).not.toThrow();
+    for (const label of ["GPT-6 Sol", "GPT-6.1", "GPT-60", "GPT-6 Pro", "GPT-6 preview"]) {
+      expect(() => assertResolvedModelSelectionForTest("Latest", label)).toThrow(
+        /requires GPT-6 Astra/,
+      );
+    }
     expect(() => assertResolvedModelSelectionForTest("Latest", "GPT-5.6 Sol")).toThrow(
       /requires GPT-6 Astra/,
     );

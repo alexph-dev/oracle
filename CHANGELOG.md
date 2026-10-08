@@ -4,12 +4,22 @@
 
 ### Local integration fixes
 
+- Browser: recognize the exact GPT-6 model radio for Latest requests and preserve its observed label in verified selection evidence.
 - Browser: create macOS hidden-window runs minimized without activation, using focus emulation for input; negative off-screen coordinates are clamped onto the desktop by Chrome. Preserve normal visible launches and recoverable responses.
 
 - Browser: pin persistent manual-login launches and shared-process reuse to the `Default` Chrome subprofile, so another subprofile in the same user-data directory cannot silently take over a review.
 - Browser: reuse Browser Harness's endpoint-scoped macOS approval helper while a local browser handshake is pending; stop the helper and its native child on completion, error, or timeout.
 - Browser: honor the current model and effort when continuing a saved conversation instead of silently restoring its parent model; verify model selection on resumed local and remote browser runs.
 - Browser: make saved ChatGPT `--followup` sessions unarchive only their exact conversation (archived banner or Chat/Work header menu) before prompt preparation, fail closed if navigation resolves elsewhere, and keep the child conversation unarchived.
+
+### Upstream fixes
+
+- Browser: use fresh cold-launch ports and live attach endpoints, wait for HTTP 404 approval responses, exclude volatile copied-profile session state while preserving auth storage, and report partial cookie transfers safely; fixes #535, #537, #538, and #540, improves #541; thanks @webkitvn and @Sogl.
+- Browser: dismiss blocking UI only inside visible dialogs, so a sidebar conversation whose title contains a word like "close" is no longer clicked after opening a ChatGPT project URL; fixes #534, thanks @tlq5l and @webkitvn.
+- Files: look for `.gitignore` files only in the directories and glob bases passed to `--file` and their parents under the working directory, instead of walking the whole working directory, so a small bundle no longer takes seconds to minutes when oracle runs from a home directory, and stop a `.gitignore` in `foo/` from applying to files in a sibling `foobar/`; fixes #532, thanks @postoso.
+- Browser: recognize Japanese Chat/Work effort controls and assistant completion/copy signals while preserving current-turn verification; thanks @kiyo-e.
+- Dependencies: refresh provider and MCP SDKs, Chrome tooling, terminal dependencies, Vitest/coverage, Hono, and Vite within the two-day cooldown; retain Node >=24 and Undici 7 compatibility; thanks @dependabot.
+- Files: apply default-ignored directory names only below the directory or glob base passed to `--file`, so a bundle under `/tmp` or a `build/` folder is no longer dropped when oracle runs from elsewhere; fixes #531, thanks @postoso.
 
 ## 0.21.4 - 2026-10-01
 
