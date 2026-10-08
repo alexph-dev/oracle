@@ -5,6 +5,7 @@ import type {
   BrowserThinkingSelectionStatus,
 } from "../../sessionManager.js";
 import {
+  LATEST_MODEL_LABELS,
   MENU_CONTAINER_SELECTOR,
   MENU_ITEM_SELECTOR,
   MODEL_BUTTON_SELECTOR,
@@ -1120,7 +1121,7 @@ function buildThinkingTimeExpression(
       if (!simple || !isActiveSimple(simple) || !isVisible(simple)) return null;
       if (TARGET_IS_ASTRA_LATEST && simple.getAttribute('data-model-picker-view') === 'simple') {
         const checked = menu.querySelector?.('[data-model-picker-view] [role="menuitemradio"][aria-checked="true"]');
-        if (!['Latest', '最新', '최신'].includes((checked?.textContent ?? '').trim())) {
+        if (!${JSON.stringify(LATEST_MODEL_LABELS)}.includes((checked?.textContent ?? '').normalize('NFC').trim())) {
           return failure('selection-unverified');
         }
       }

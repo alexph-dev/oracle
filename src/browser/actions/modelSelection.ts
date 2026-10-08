@@ -1,6 +1,7 @@
 import type { ChromeClient, BrowserLogger, BrowserModelStrategy } from "../types.js";
 import type { BrowserModelSelectionEvidence } from "../../sessionStore.js";
 import {
+  LATEST_MODEL_LABELS,
   COMPOSER_MODEL_SIGNAL_SELECTOR,
   MENU_CONTAINER_SELECTOR,
   MENU_ITEM_SELECTOR,
@@ -13,8 +14,6 @@ import { delay } from "../utils.js";
 
 const LEGACY_PRO_VERSION_WORD_TOKENS = ["5 4", "5 2", "5 1", "5 0", "gpt 5 pro"] as const;
 const LEGACY_PRO_VERSION_COMPACT_TOKENS = ["gpt54", "gpt52", "gpt51", "gpt50"] as const;
-// Exact model-radio labels for GPT-6 Astra; effort and variant labels are separate.
-const LATEST_MODEL_LABELS = ["Latest", "GPT-6", "最新", "최신"] as const;
 
 type ModelSelectionResult =
   | { status: "already-selected"; label?: string | null }

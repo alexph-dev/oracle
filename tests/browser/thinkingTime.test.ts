@@ -3151,9 +3151,9 @@ describe("unified Intelligence picker with Advanced -> Effort submenu", () => {
       "aria-expanded": "true",
     });
     const simple = new Node("", { "data-model-picker-view": "simple" }, [dom.control]);
-    const latest = new Node("Latest", {
+    const latest = new Node(checkedModel === "GPT-6" ? "GPT-6" : "Latest", {
       role: "menuitemradio",
-      "aria-checked": checkedModel === "Latest" ? "true" : "false",
+      "aria-checked": checkedModel === "Latest" || checkedModel === "GPT-6" ? "true" : "false",
     });
     const sol = new Node("GPT-5.6 Sol", {
       role: "menuitemradio",
@@ -3183,13 +3183,25 @@ describe("unified Intelligence picker with Advanced -> Effort submenu", () => {
     return { ...dom, documentStub, trigger, menu };
   }
 
-  it("verifies the current GPT-6 Pro picker from Latest radio and Pro slider", async () => {
-    const dom = buildCurrentAstraPicker(4);
-    await expect(run(dom.documentStub, "pro", "Latest")).resolves.toEqual({
-      status: "already-selected",
-      label: "Pro",
+  it.each(["Latest", "GPT-6"])(
+    "verifies Pro from checked %s radio and Pro slider",
+    async (model) => {
+      const dom = buildCurrentAstraPicker(4, model);
+      await expect(run(dom.documentStub, "pro", "Latest")).resolves.toEqual({
+        status: "already-selected",
+        label: "Pro",
+      });
+      expect(dom.keys).toHaveLength(0);
+    },
+  );
+
+  it("moves the checked GPT-6 model from Pro to Instant with verified effort", async () => {
+    const dom = buildCurrentAstraPicker(4, "GPT-6");
+    await expect(run(dom.documentStub, "light", "Latest")).resolves.toEqual({
+      status: "switched",
+      label: "Instant",
     });
-    expect(dom.keys).toHaveLength(0);
+    expect(dom.keys).toHaveLength(4);
   });
 
   it("moves the current GPT-6 slider to Pro and rejects a checked Sol radio", async () => {

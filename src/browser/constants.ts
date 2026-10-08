@@ -120,3 +120,5 @@ export const FINISHED_ACTIONS_SELECTOR =
   '.turn-action-controls button[aria-label="Copy"], .turn-action-controls button[aria-label="Rate response"], .turn-action-controls button[aria-label="Regenerate response"], .turn-action-controls button[aria-label="コピーする"], .turn-action-controls button[aria-label="回答を再生成"], button[data-testid="copy-turn-action-button"], button[data-testid="good-response-turn-action-button"], button[data-testid="bad-response-turn-action-button"], button[aria-label="Share"]';
 // Text of ChatGPT's polite live region once a turn finishes, per UI language.
 export const RESPONSE_COMPLETE_ANNOUNCEMENTS = ["Response complete", "回答が完了しました"];
+// Exact model-radio labels for GPT-6 Astra; effort and variant labels are separate.
+export const LATEST_MODEL_LABELS = ["Latest", "GPT-6", "最新", "최신"] as const;
