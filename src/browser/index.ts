@@ -115,7 +115,7 @@ import {
   saveBrowserTranscriptArtifact,
   saveDeepResearchReportArtifact,
 } from "./artifacts.js";
-import { collectGeneratedImageArtifacts } from "./chatgptImages.js";
+import { collectGeneratedImageArtifacts, readAssistantGeneratedImages } from "./chatgptImages.js";
 import { collectChatGptFileArtifacts } from "./chatgptFiles.js";
 import { runProviderSubmissionFlow } from "./providerDomFlow.js";
 import { chatgptDomProvider } from "./providers/index.js";
@@ -409,6 +409,20 @@ async function pollGeneratedImageOrTextAssistantResponse(
     const text = typeof snapshot?.text === "string" ? snapshot.text.trim() : "";
     const html = typeof snapshot?.html === "string" ? snapshot.html : "";
     const hasGeneratedImage = html.includes("/backend-api/estuary/content?id=file_");
+    if (!text || isImageOnlyUiChromeText(text)) {
+      const images = await readAssistantGeneratedImages(
+        Runtime,
+        minTurnIndex,
+        expectedConversationId,
+      ).catch(() => []);
+      if (images.length > 0) {
+        return {
+          text: "Generated image",
+          html,
+          meta: { turnId: snapshot?.turnId, messageId: snapshot?.messageId },
+        };
+      }
+    }
     if (text && (hasGeneratedImage || !isImageOnlyUiChromeText(text))) {
       return {
         text,
@@ -2772,7 +2786,7 @@ async function waitForLogin({
       const now = Date.now();
       if (now - lastNotice > 5000) {
         logger(
-          "Manual login mode: please sign into chatgpt.com in the opened Chrome window; waiting for session to appear...",
+          "[browser] Manual login required: sign into chatgpt.com in the Chrome window; waiting for the session. If it is not visible, rerun without --browser-hide-window.",
         );
         lastNotice = now;
       }
@@ -4054,6 +4068,7 @@ export const __test__ = {
   shouldKeepLocalBrowserOpen,
   releaseLocalBrowserTabLease,
   waitForAssistantResponseWithReload,
+  waitForLogin,
 };
 export { syncCookies } from "./cookies.js";
 export {

@@ -108,20 +108,20 @@ describe("oracle CLI integration", () => {
       name: "explicit Astra model",
       configModel: "gpt-5.6-sol",
       args: ["--model", "gpt-6-pro"],
-      expected: "target=Latest; requested=gpt-6-pro",
+      expected: "target=GPT-6; requested=gpt-6-pro",
     },
     {
       name: "configured Astra default",
       configModel: "gpt-6-pro",
       args: [],
-      expected: "target=Latest; requested=gpt-6-pro",
+      expected: "target=GPT-6; requested=gpt-6-pro",
     },
     {
       name: "Astra default over the parent's ignored picker",
       configModel: "gpt-6-pro",
       parentStrategy: "ignore",
       args: [],
-      expected: "target=Latest; requested=gpt-6-pro",
+      expected: "target=GPT-6; requested=gpt-6-pro",
     },
     {
       name: "explicit Sol model over an Astra default",
