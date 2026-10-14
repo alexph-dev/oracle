@@ -22,7 +22,7 @@ const MODEL_SPECS: Record<GeminiWebModelId, GeminiWebModelSpec> = {
   "gemini-4-argon": {
     hash: "95a4c0abcba24364",
     modelCode: 8,
-    thinkingCode: 1,
+    thinkingCode: 2,
     capacity: 2,
   },
   "gemini-3.1-flash-lite": {

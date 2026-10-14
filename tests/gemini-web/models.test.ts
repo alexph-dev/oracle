@@ -10,7 +10,7 @@ describe("Gemini web model mapping", () => {
   it.each([
     [
       "gemini-4-argon",
-      '[1,null,null,null,"95a4c0abcba24364",null,null,1,[4,5,6,8],null,null,2,null,null,8,1,"client-proof"]',
+      '[1,null,null,null,"95a4c0abcba24364",null,null,1,[4,5,6,8],null,null,2,null,null,8,2,"client-proof"]',
     ],
     [
       "gemini-3.1-flash-lite",
