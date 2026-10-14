@@ -38,7 +38,10 @@ describe("Gemini web model fallback", () => {
     vi.restoreAllMocks();
   });
 
-  it("fails when the requested model is unavailable and fallback is disabled", async () => {
+  it.each([
+    { model: "gemini-3.1-pro", allowModelFallback: false },
+    { model: "gemini-4-argon", allowModelFallback: undefined },
+  ] as const)("fails closed for unavailable $model", async ({ model, allowModelFallback }) => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === "https://gemini.google.com/app") {
@@ -55,12 +58,12 @@ describe("Gemini web model fallback", () => {
     await expect(
       runGeminiWebWithFallback({
         prompt: "test",
-        model: "gemini-3.1-pro",
+        model,
         cookieMap: { SID: "cookie" },
-        allowModelFallback: false,
+        allowModelFallback,
       }),
     ).rejects.toThrow(
-      "Requested Gemini web model gemini-3.1-pro is unavailable and model fallback is disabled.",
+      `Requested Gemini web model ${model} is unavailable and model fallback is disabled.`,
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

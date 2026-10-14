@@ -11,7 +11,14 @@ import { delay } from "../browser/utils.js";
 import { runGeminiWebWithFallback, saveFirstGeminiImageFromOutput } from "./client.js";
 import { geminiDeepThinkDomProvider } from "../browser/providers/index.js";
 import { resolveGeminiWebModel, type GeminiWebModelId } from "./models.js";
-import type { GeminiWebOptions, GeminiWebResponse } from "./types.js";
+import {
+  geminiConversationUrl,
+  requireGeminiChatMetadata,
+  requireMatchingGeminiConversationUrl,
+  type GeminiWebOptions,
+  type GeminiWebResponse,
+} from "./types.js";
+import type { BrowserRuntimeMetadata, BrowserModelSelectionEvidence } from "../sessionStore.js";
 import { openGeminiBrowserSession } from "./browserSessionManager.js";
 import { selectGeminiExecutionMode } from "./executionMode.js";
 import type { IGeminiExecutionClient } from "./executionClients.js";
@@ -347,6 +354,44 @@ export function createGeminiWebExecutor(
       runOptions.model ?? runOptions.config?.desiredModel,
       log,
     );
+    const resumeMetadata =
+      runOptions.config?.resumeConversationUrl != null ||
+      runOptions.config?.geminiChatMetadata != null
+        ? requireGeminiChatMetadata(runOptions.config?.geminiChatMetadata)
+        : null;
+    if (resumeMetadata) {
+      requireMatchingGeminiConversationUrl(
+        runOptions.config?.resumeConversationUrl,
+        resumeMetadata,
+      );
+    }
+    let runtime: BrowserRuntimeMetadata = {};
+    let modelSelection: BrowserModelSelectionEvidence | undefined;
+    const persistConversation = async (
+      out: Awaited<ReturnType<typeof runGeminiWebWithFallback>>,
+    ) => {
+      const metadata = requireGeminiChatMetadata(out.metadata);
+      const previousId = runtime.conversationId ?? resumeMetadata?.[0];
+      if (previousId && previousId !== metadata[0]) {
+        throw new Error(
+          "Gemini returned a different conversation while continuing a saved conversation.",
+        );
+      }
+      runtime = {
+        geminiChatMetadata: metadata,
+        conversationId: metadata[0],
+        tabUrl: geminiConversationUrl(metadata),
+      };
+      modelSelection = {
+        requestedModel: model,
+        resolvedLabel: out.effectiveModel,
+        status: out.effectiveModel === model ? "already-selected" : "switched",
+        verified: false,
+        source: "config",
+        capturedAt: new Date().toISOString(),
+      };
+      await runOptions.runtimeHintCb?.(runtime, modelSelection);
+    };
     const generateImagePath = resolveInvocationPath(geminiOptions.generateImage);
     const editImagePath = resolveInvocationPath(geminiOptions.editImage);
     const outputPath = resolveInvocationPath(geminiOptions.outputPath);
@@ -431,20 +476,22 @@ export function createGeminiWebExecutor(
               files: [editImagePath],
               model,
               cookieMap: cookieResult.cookieMap,
-              chatMetadata: null,
+              chatMetadata: resumeMetadata,
               signal: deliverySignal,
-              allowModelFallback: geminiOptions.allowModelFallback,
+              allowModelFallback: resumeMetadata ? false : geminiOptions.allowModelFallback,
             });
+            await persistConversation(intro);
             const editPrompt = `Use image generation tool to ${prompt}`;
             const out = await runGeminiWebWithFallback({
               prompt: editPrompt,
               files: attachmentPaths,
-              model,
+              model: intro.effectiveModel,
               cookieMap: cookieResult.cookieMap,
               chatMetadata: intro.metadata,
               signal: deliverySignal,
-              allowModelFallback: geminiOptions.allowModelFallback,
+              allowModelFallback: false,
             });
+            await persistConversation(out);
             response = {
               text: out.text ?? null,
               thoughts: geminiOptions.showThoughts ? out.thoughts : null,
@@ -472,10 +519,11 @@ export function createGeminiWebExecutor(
               files: attachmentPaths,
               model,
               cookieMap: cookieResult.cookieMap,
-              chatMetadata: null,
+              chatMetadata: resumeMetadata,
               signal: deliverySignal,
-              allowModelFallback: geminiOptions.allowModelFallback,
+              allowModelFallback: resumeMetadata ? false : geminiOptions.allowModelFallback,
             });
+            await persistConversation(out);
             response = {
               text: out.text ?? null,
               thoughts: geminiOptions.showThoughts ? out.thoughts : null,
@@ -501,10 +549,11 @@ export function createGeminiWebExecutor(
               files: attachmentPaths,
               model,
               cookieMap: cookieResult.cookieMap,
-              chatMetadata: null,
+              chatMetadata: resumeMetadata,
               signal: deliverySignal,
-              allowModelFallback: geminiOptions.allowModelFallback,
+              allowModelFallback: resumeMetadata ? false : geminiOptions.allowModelFallback,
             });
+            await persistConversation(out);
             response = {
               text: out.text ?? null,
               thoughts: geminiOptions.showThoughts ? out.thoughts : null,
@@ -537,6 +586,8 @@ export function createGeminiWebExecutor(
           tookMs,
           answerTokens: estimateTokenCount(answerText),
           answerChars: answerText.length,
+          ...runtime,
+          modelSelection,
         };
       },
     };
@@ -547,7 +598,8 @@ export function createGeminiWebExecutor(
       );
     }
 
-    const executionClient = modeSelection.mode === "dom" ? domClient : httpClient;
+    const executionClient =
+      modeSelection.mode === "dom" && !resumeMetadata ? domClient : httpClient;
     return executionClient.execute();
   };
 }

@@ -431,6 +431,7 @@ async function executeAssembledBrowserSession({
       ownedRecoveryTarget: browserResult.ownedRecoveryTarget,
       tabUrl: browserResult.tabUrl,
       conversationId: browserResult.conversationId,
+      geminiChatMetadata: browserResult.geminiChatMetadata,
       promptSubmitted: browserResult.promptSubmitted,
       submittedPromptHash: browserResult.submittedPromptHash,
       researchPlan: browserResult.researchPlan,

@@ -41,6 +41,14 @@ Prereqs:
 Examples:
 
 ```bash
+# Argon through your signed-in subscription, with the browser hidden on macOS
+oracle --engine browser --model gemini-4-argon --browser-manual-login \
+  --browser-hide-window --slug argon-design --prompt "Review this design."
+
+# Continue the same conversation; retains its model and browser profile
+oracle --followup argon-design --browser-hide-window \
+  --prompt "What is the most important change?"
+
 # Text run
 oracle --engine browser --model gemini-3.5-flash --prompt "Say OK."
 
@@ -62,10 +70,11 @@ oracle --engine browser --model gemini-3.1-pro \
 
 Notes:
 
-- Current explicit IDs are `gemini-3.1-flash-lite`, `gemini-3.5-flash`, and `gemini-3.1-pro`.
+- Current explicit IDs are `gemini-4-argon`, `gemini-3.1-flash-lite`, `gemini-3.5-flash`, and `gemini-3.1-pro`.
 - Legacy `gemini-3-pro`, `gemini-2.5-pro`, and `gemini-2.5-flash` browser names remain accepted and map to current Gemini web models.
-- If your logged-in Gemini account can’t access the requested model, Oracle auto-falls back to Gemini 3.1 Flash-Lite and logs the fallback in verbose mode.
+- Argon and saved follow-ups fail if the selected model is unavailable. Other new web runs can fall back to Gemini 3.1 Flash-Lite and log the fallback in verbose mode.
 - Pass `--no-gemini-fallback` to fail instead when the requested web model is unavailable.
+- Saved web follow-ups use the latest persisted conversation/reply/candidate IDs. They retain the effective model even if the global default is ChatGPT, reject model changes, and fail on missing metadata or a changed conversation ID. Continue from the latest child session for subsequent turns. Older sessions without these IDs and Deep Think DOM runs cannot be continued.
 - Gemini web requests accept response headers up to 64 KiB automatically, including Google's large security and reporting policies; no Node options are required. These requests honor `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` (including lowercase equivalents) and Node's TLS trust configuration.
 - This path runs fully in Node/TypeScript (no Python/venv dependency).
 - Local MCP consultations and detached workers use the same Gemini executor as the CLI and preserve the session's saved Gemini options. The explicit model key takes precedence over ChatGPT picker labels.

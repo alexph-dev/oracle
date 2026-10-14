@@ -9,6 +9,10 @@ import {
 describe("Gemini web model mapping", () => {
   it.each([
     [
+      "gemini-4-argon",
+      '[1,null,null,null,"95a4c0abcba24364",null,null,1,[4,5,6,8],null,null,2,null,null,8,1,"client-proof"]',
+    ],
+    [
       "gemini-3.1-flash-lite",
       '[1,null,null,null,"1d44b34bcaa1c04d",null,null,1,[4,5,6,8],null,null,2,null,null,6,1,"client-proof"]',
     ],
@@ -34,6 +38,7 @@ describe("Gemini web model mapping", () => {
   });
 
   it.each([
+    ["Gemini 4 Argon", "gemini-4-argon"],
     ["Gemini 3.1 Pro", "gemini-3.1-pro"],
     ["Gemini 3 Pro", "gemini-3.1-pro"],
     ["gemini-3.0-pro", "gemini-3.1-pro"],

@@ -69,6 +69,7 @@ export const DEFAULT_BROWSER_CONFIG: ResolvedBrowserConfig = {
   researchMode: "off",
   archiveConversations: "auto",
   resumeConversationUrl: null,
+  geminiChatMetadata: null,
   captureProviderNative: false,
 };
 

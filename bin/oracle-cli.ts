@@ -401,7 +401,7 @@ program
   .addOption(new Option("--message <text>", "Alias for --prompt.").hideHelp())
   .option(
     "--followup <sessionId|responseId>",
-    "Continue a stored ChatGPT browser conversation or an OpenAI/Azure Responses API run.",
+    "Continue a stored ChatGPT or Gemini web conversation, or an OpenAI/Azure Responses API run.",
   )
   .option(
     "--followup-model <model>",
@@ -2208,7 +2208,7 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     options.browserAttachmentTimeout = attachmentTimeoutEnv;
   }
 
-  const hasModelPreference = !optionUsesDefault("model") || Boolean(userConfig.model);
+  let hasModelPreference = !optionUsesDefault("model") || Boolean(userConfig.model);
   let browserFollowup: Awaited<ReturnType<typeof resolveBrowserFollowupReference>> = null;
   if (options.followup) {
     if (normalizedMultiModels.length > 0) {
@@ -2217,10 +2217,20 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     browserFollowup = await resolveBrowserFollowupReference(options.followup, sessionStore);
     if (browserFollowup) {
       engine = "browser";
+      const geminiFollowup = browserFollowup.browserConfig.geminiChatMetadata != null;
+      if (geminiFollowup) hasModelPreference = !optionUsesDefault("model");
       resolvedOptions.model = hasModelPreference
         ? inferModelFromLabel(cliModelArg)
         : browserFollowup.model;
-      if (!resolvedOptions.model.startsWith("gpt-") || resolvedOptions.model.includes("codex")) {
+      if (geminiFollowup && resolvedOptions.model !== browserFollowup.model) {
+        throw new Error(
+          `This Gemini conversation uses ${browserFollowup.model}. Continue without --model or start a new session to change models.`,
+        );
+      }
+      if (
+        !geminiFollowup &&
+        (!resolvedOptions.model.startsWith("gpt-") || resolvedOptions.model.includes("codex"))
+      ) {
         throw new Error(
           `Model ${resolvedOptions.model} cannot continue this ChatGPT conversation. Choose a ChatGPT browser model such as gpt-6-pro.`,
         );

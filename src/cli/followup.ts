@@ -5,6 +5,12 @@ import { resolveRecoveryUrl } from "../browser/recoverConversation.js";
 import { isRecoverableChatGptConversationUrl } from "../browser/reattachability.js";
 import { DEFAULT_MODEL } from "../oracle/config.js";
 import type { ModelName } from "../oracle/types.js";
+import { isGeminiWebModelId } from "../gemini-web/models.js";
+import {
+  geminiConversationUrl,
+  requireGeminiChatMetadata,
+  requireMatchingGeminiConversationUrl,
+} from "../gemini-web/types.js";
 
 export interface BrowserFollowupResolution {
   sessionId: string;
@@ -70,17 +76,55 @@ export async function resolveBrowserFollowupReference(
     return null;
   }
 
+  const parentBrowserConfig = metadata.options?.browserConfig ?? metadata.browser?.config;
+  const storedModel = metadata.options?.model ?? metadata.model;
+  const runtime = metadata.browser?.runtime;
+  const isGemini =
+    (typeof storedModel === "string" && storedModel.startsWith("gemini")) ||
+    runtime?.geminiChatMetadata != null ||
+    runtime?.tabUrl?.startsWith("https://gemini.google.com/");
+  if (isGemini) {
+    if (!parentBrowserConfig) {
+      throw new Error(`Session ${trimmed} is missing its stored browser configuration.`);
+    }
+    if (!isGeminiWebModelId(storedModel)) {
+      throw new Error(`Session ${trimmed} is missing a supported saved Gemini model.`);
+    }
+    const model = metadata.browser?.modelSelection?.resolvedLabel ?? storedModel;
+    if (!isGeminiWebModelId(model)) {
+      throw new Error(`Session ${trimmed} has an unsupported effective Gemini model.`);
+    }
+    // The input config contains the parent's turn; only runtime owns the latest reply.
+    const chatMetadata = requireGeminiChatMetadata(runtime?.geminiChatMetadata);
+    requireMatchingGeminiConversationUrl(runtime?.tabUrl, chatMetadata);
+    if (runtime?.conversationId != null && runtime.conversationId !== chatMetadata[0]) {
+      throw new Error(`Session ${trimmed} has conflicting Gemini conversation metadata.`);
+    }
+    const resumeConversationUrl = geminiConversationUrl(chatMetadata);
+    return {
+      sessionId: metadata.id,
+      resumeConversationUrl,
+      model: model as ModelName,
+      browserConfig: {
+        ...parentBrowserConfig,
+        browserTabRef: null,
+        resumeConversationUrl,
+        geminiChatMetadata: chatMetadata,
+        researchMode: "off",
+        archiveConversations: "never",
+      },
+    };
+  }
+
   const resumeConversationUrl = resolveBrowserResumeConversationUrl(metadata);
   if (!resumeConversationUrl) {
     throw new Error(
       `Session ${trimmed} is a browser session but does not contain a ChatGPT conversation URL. Run "oracle status --hours 72 --limit 20" to list recent sessions.`,
     );
   }
-  const parentBrowserConfig = metadata.options?.browserConfig ?? metadata.browser?.config;
   if (!parentBrowserConfig) {
     throw new Error(`Session ${trimmed} is missing its stored browser configuration.`);
   }
-  const storedModel = metadata.options?.model ?? metadata.model;
   const model =
     typeof storedModel === "string" && storedModel.startsWith("gpt-")
       ? (storedModel as ModelName)

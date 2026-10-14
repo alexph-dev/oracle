@@ -1,4 +1,5 @@
 import type { ProviderNativeCaptureSummary } from "./browser/chatgptConversation.js";
+import type { GeminiChatMetadata } from "./gemini-web/types.js";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { createWriteStream, mkdirSync } from "node:fs";
@@ -89,8 +90,10 @@ export interface BrowserSessionConfig {
   researchMode?: BrowserResearchMode;
   /** Archive completed ChatGPT conversations after local artifacts are saved. */
   archiveConversations?: BrowserArchiveMode;
-  /** Browser-only: existing ChatGPT conversation URL to resume before submitting. */
+  /** Browser-only: existing provider conversation URL to resume before submitting. */
   resumeConversationUrl?: string | null;
+  /** Saved Gemini continuation tuple for the next request. */
+  geminiChatMetadata?: GeminiChatMetadata | null;
   /** Capture ChatGPT's own conversation document plus independent per-turn digests. */
   captureProviderNative?: boolean;
 }
@@ -116,6 +119,8 @@ export interface BrowserRuntimeMetadata {
   ownedRecoveryTarget?: BrowserRecoveryTarget;
   tabUrl?: string;
   conversationId?: string;
+  /** Latest Gemini continuation tuple returned by the web transport. */
+  geminiChatMetadata?: GeminiChatMetadata;
   /** True after Oracle has submitted the prompt to ChatGPT. */
   promptSubmitted?: boolean;
   /** Fingerprint of committed user text and stable message ID; null until commitment is confirmed. */

@@ -1,9 +1,9 @@
 ---
 title: Followups & Lineage
-description: "Continue a saved ChatGPT browser conversation or an OpenAI / Azure Responses API run."
+description: "Continue a saved ChatGPT or Gemini web conversation or an OpenAI / Azure Responses API run."
 ---
 
-`--followup` chains a new run onto an existing session. Oracle selects the continuation path from the parent: ChatGPT browser sessions reopen the exact saved conversation, while OpenAI and Azure Responses API sessions use the stored provider response id. You can supply an additional prompt + files, and `oracle status` shows the parent/child lineage.
+`--followup` chains a new run onto an existing session. Oracle selects the continuation path from the parent: ChatGPT browser sessions reopen the exact saved conversation, Gemini web sessions use the saved conversation/reply/candidate IDs, and OpenAI and Azure Responses API sessions use the stored provider response id. You can supply an additional prompt + files, and `oracle status` shows the parent/child lineage.
 
 ## Why followup instead of starting fresh
 
@@ -39,9 +39,21 @@ oracle --followup browser-architecture-review \
   --file "src/auth/rate-limiter.ts"
 ```
 
-Oracle creates a child session, reopens the parent's exact ChatGPT conversation, and submits the new prompt there. It inherits the parent's browser profile, browser configuration, and model, bypasses the model picker, disables Deep Research for the resumed turn, and leaves the conversation unarchived.
+Oracle creates a child session, reopens the parent's exact ChatGPT conversation, and submits the new prompt there. It inherits the parent's browser profile; the current request or configured model preference determines the model, with the parent model as fallback. Model selection is verified, Deep Research is disabled for the resumed turn, and the conversation is left unarchived.
 
 Browser resume is fail-closed: Oracle refuses to submit if the saved URL is not a recoverable HTTPS ChatGPT conversation, the page has no stable prior turns, or the browser lands on a different conversation.
+
+## Gemini web follow-ups
+
+```bash
+oracle --engine browser --model gemini-4-argon --browser-manual-login \
+  --browser-hide-window --slug argon-review -p "Review this design."
+oracle --followup argon-review --browser-hide-window -p "Reconsider the second option."
+```
+
+Gemini keeps the parent's effective model and signed-in browser profile, including the hidden-window setting. A configured ChatGPT default does not override it. Explicit model changes are rejected; start a new session to switch models. Model fallback is disabled for continued conversations. Continue from the newest child session to include its latest answer.
+
+The parent must have saved continuation metadata from the Gemini web client. Old sessions without it and Deep Think DOM runs are unsupported. Missing or mismatched IDs fail closed; Oracle does not start a replacement chat.
 
 ## Multi-model parents
 
@@ -63,7 +75,8 @@ Without `--followup-model`, Oracle errors with the available lineage.
 | Azure OpenAI (Responses) | ✅ via `previous_response_id`                                                      |
 | ChatGPT browser mode     | ✅ saved sessions; see [Same-run browser multi-turn](#same-run-browser-multi-turn) |
 | Anthropic                | ❌ no Oracle-side response id chaining yet                                         |
-| Gemini                   | ❌                                                                                 |
+| Gemini web               | ✅ saved web-client sessions, local and remote                                     |
+| Gemini API               | ❌                                                                                 |
 | OpenRouter               | ❌                                                                                 |
 | Custom `--base-url`      | ❌ — unknown whether the upstream preserves the id                                 |
 
@@ -103,6 +116,6 @@ Children inherit the parent's slug prefix unless you pass `--slug` explicitly.
 ## Limitations
 
 - Followups don't move between providers. You can't follow up an OpenAI run with a Gemini one — open a new session and re-bundle.
-- Browser followup requires a recoverable HTTPS ChatGPT conversation URL and an authenticated browser profile. Gemini web sessions are not supported.
+- ChatGPT followup requires a recoverable HTTPS conversation URL and an authenticated browser profile. Gemini web followup requires saved continuation metadata and the same signed-in Google profile.
 - `previous_response_id` retention on OpenAI / Azure varies by tier. If a followup fails with "response not found," the parent has aged out — start fresh.
 - Custom `--base-url` proxies (LiteLLM, etc.) often strip the response id. Test once before relying on it.

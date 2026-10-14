@@ -92,7 +92,7 @@ Oracle stores runs under `~/.oracle/sessions` so long responses can finish in th
 oracle status --hours 72
 ```
 
-Use `oracle session` to reattach to a run, `oracle restart` to repeat one, or `--followup` to continue a supported API or ChatGPT conversation with more context. See [sessions](docs/sessions.md) and [follow-ups](docs/followup.md) for the lifecycle and provider limits.
+Use `oracle session` to reattach to a run, `oracle restart` to repeat one, or `--followup` to continue a supported API, ChatGPT, or Gemini web conversation with more context. See [sessions](docs/sessions.md) and [follow-ups](docs/followup.md) for the lifecycle and provider limits.
 
 ## Multiple models and automation
 

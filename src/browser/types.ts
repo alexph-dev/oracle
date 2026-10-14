@@ -133,8 +133,10 @@ export interface BrowserAutomationConfig {
   researchMode?: BrowserResearchMode;
   /** Archive completed ChatGPT conversations after local artifacts are saved. */
   archiveConversations?: BrowserArchiveMode;
-  /** Existing ChatGPT conversation URL to open before submitting the prompt. */
+  /** Existing provider conversation URL to open before submitting the prompt. */
   resumeConversationUrl?: string | null;
+  /** Saved Gemini continuation tuple for the next request. */
+  geminiChatMetadata?: BrowserRuntimeMetadata["geminiChatMetadata"] | null;
   /** Capture ChatGPT's own conversation document plus independent per-turn digests. */
   captureProviderNative?: boolean;
 }
@@ -231,6 +233,7 @@ export interface BrowserRunResult {
   ownedRecoveryTarget?: BrowserRuntimeMetadata["ownedRecoveryTarget"];
   tabUrl?: string;
   conversationId?: string;
+  geminiChatMetadata?: BrowserRuntimeMetadata["geminiChatMetadata"];
   promptSubmitted?: boolean;
   submittedPromptHash?: string | null;
   researchPlan?: BrowserResearchPlanMetadata;

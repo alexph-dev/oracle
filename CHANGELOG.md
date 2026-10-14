@@ -4,6 +4,7 @@
 
 ### Local integration fixes
 
+- Gemini: add subscription-backed `gemini-4-argon` with no silent fallback, parse framed web responses, and continue saved local/remote web conversations with their original model and browser profile.
 - Browser: recognize the exact GPT-6 model radio for Latest requests and preserve its observed label in verified selection evidence.
 - Browser: create macOS hidden-window runs minimized without activation, using focus emulation for input; negative off-screen coordinates are clamped onto the desktop by Chrome. Preserve normal visible launches and recoverable responses.
 

@@ -13,6 +13,99 @@ const baseMetadata: SessionMetadata = {
 };
 
 describe("browser follow-up resolution", () => {
+  const geminiSession: SessionMetadata = {
+    ...baseMetadata,
+    model: "gemini-3.5-flash",
+    mode: "browser",
+    browser: {
+      config: {
+        manualLogin: true,
+        manualLoginProfileDir: "/tmp/gemini-profile",
+        hideWindow: true,
+      },
+      runtime: {
+        conversationId: "c_abc123",
+        tabUrl: "https://gemini.google.com/app/abc123",
+        geminiChatMetadata: ["c_abc123", "r_reply1", "rc_candidate1", null, "opaque"],
+      },
+    },
+  };
+
+  test("resumes Gemini with its saved model, profile, and opaque conversation metadata", async () => {
+    const result = await resolveBrowserFollowupReference("session-1", {
+      readSession: async () => geminiSession,
+    });
+    expect(result).toMatchObject({
+      sessionId: "session-1",
+      model: "gemini-3.5-flash",
+      resumeConversationUrl: "https://gemini.google.com/app/abc123",
+      browserConfig: {
+        manualLogin: true,
+        manualLoginProfileDir: "/tmp/gemini-profile",
+        hideWindow: true,
+        geminiChatMetadata: ["c_abc123", "r_reply1", "rc_candidate1", null, "opaque"],
+      },
+    });
+  });
+
+  test.each(
+    [
+      undefined,
+      null,
+      [],
+      ["c_abc123"],
+      ["c_abc123", "r_reply1", ""],
+      ["c_../escape", "r_reply1", "rc_candidate1"],
+      { cid: "c_abc123" },
+    ].map((chatMetadata) => ({ chatMetadata })),
+  )(
+    "rejects incomplete Gemini metadata before a follow-up can send: %j",
+    async ({ chatMetadata }) => {
+      const metadata = {
+        ...geminiSession,
+        browser: {
+          ...geminiSession.browser,
+          runtime: { ...geminiSession.browser?.runtime, geminiChatMetadata: chatMetadata },
+        },
+      } as SessionMetadata;
+      await expect(
+        resolveBrowserFollowupReference("session-1", {
+          readSession: async () => metadata,
+        }),
+      ).rejects.toThrow(/Gemini.*metadata/i);
+    },
+  );
+
+  test.each([undefined, "gemini-unknown"])(
+    "rejects a missing or unsupported saved Gemini model: %s",
+    async (model) => {
+      await expect(
+        resolveBrowserFollowupReference("session-1", {
+          readSession: async () => ({ ...geminiSession, model }),
+        }),
+      ).rejects.toThrow(/Gemini.*model/i);
+    },
+  );
+
+  test.each([
+    "https://evil.example/app/abc123",
+    "http://gemini.google.com/app/abc123",
+    "https://gemini.google.com:444/app/abc123",
+    "https://gemini.google.com/app/different",
+  ])("rejects mismatched Gemini conversation URLs: %s", async (tabUrl) => {
+    await expect(
+      resolveBrowserFollowupReference("session-1", {
+        readSession: async () => ({
+          ...geminiSession,
+          browser: {
+            ...geminiSession.browser,
+            runtime: { ...geminiSession.browser?.runtime, tabUrl },
+          },
+        }),
+      }),
+    ).rejects.toThrow(/Gemini.*conversation/i);
+  });
+
   test("derives a resume URL from conversationId", () => {
     const metadata: SessionMetadata = {
       ...baseMetadata,

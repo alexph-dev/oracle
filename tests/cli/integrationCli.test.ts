@@ -104,6 +104,58 @@ function waitForChildOutput(child: CliChild, timeoutMs: number): Promise<void> {
 
 describe("oracle CLI integration", () => {
   test.each([
+    { args: [], error: false },
+    { args: ["--model", "gemini-4-argon"], error: false },
+    { args: ["--model", "gpt-6-pro"], error: true },
+    { args: ["--model", "gemini-3.5-flash"], error: true },
+  ])(
+    "preserves Gemini follow-up model despite the configured ChatGPT default ($args)",
+    async ({ args, error }) => {
+      const home = await mkdtemp(path.join(os.tmpdir(), "oracle-gemini-followup-"));
+      try {
+        const parent = path.join(home, "sessions", "argon-parent");
+        await mkdir(parent, { recursive: true });
+        await writeFile(
+          path.join(home, "config.json"),
+          JSON.stringify({ engine: "browser", model: "gpt-6-pro" }),
+        );
+        await writeFile(
+          path.join(parent, "meta.json"),
+          JSON.stringify({
+            id: "argon-parent",
+            mode: "browser",
+            status: "completed",
+            model: "gemini-4-argon",
+            createdAt: "2026-10-14T00:00:00Z",
+            options: {},
+            browser: {
+              config: {
+                manualLogin: true,
+                hideWindow: true,
+                manualLoginProfileDir: path.join(home, "profile"),
+              },
+              runtime: { geminiChatMetadata: ["c_conversation", "r_reply", "rc_candidate"] },
+            },
+          }),
+        );
+        const result = await execCli(
+          ["--followup", "argon-parent", "--dry-run", "summary", "-p", "Continue.", ...args],
+          {
+            env: { ...process.env, ORACLE_HOME_DIR: home, OPENAI_API_KEY: "" },
+            timeout: INTEGRATION_TIMEOUT,
+          },
+        );
+        expect(result.code, result.stderr).toBe(error ? 1 : 0);
+        if (error) expect(result.stderr).toContain("This Gemini conversation uses gemini-4-argon");
+        else expect(result.stdout).toContain("target=Gemini 4 Argon; requested=gemini-4-argon");
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+    INTEGRATION_TIMEOUT,
+  );
+
+  test.each([
     {
       name: "explicit Astra model",
       configModel: "gpt-5.6-sol",
@@ -170,6 +222,7 @@ describe("oracle CLI integration", () => {
             browser: {
               config: {
                 desiredModel: "GPT-5.6 Sol",
+                geminiChatMetadata: null,
                 modelStrategy: parentStrategy,
                 thinkingTime: "standard",
                 manualLogin: true,

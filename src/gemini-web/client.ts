@@ -136,6 +136,24 @@ function trimGeminiJsonEnvelope(text: string): string {
   return text.slice(start, end + 1);
 }
 
+function parseGeminiFrames(text: string): unknown[] {
+  const envelope = trimGeminiJsonEnvelope(text);
+  try {
+    const parsed: unknown = JSON.parse(envelope);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    // StreamGenerate also emits newline-separated, length-prefixed JSON frames.
+    // Parse every frame so a later error is not hidden by an earlier partial reply.
+    const frames = envelope.split(/\r?\n/).filter((line) => line.trimStart().startsWith("["));
+    if (frames.length < 2) throw new Error("Invalid Gemini stream framing.");
+    return frames.flatMap((line) => {
+      const parsed: unknown = JSON.parse(line);
+      if (!Array.isArray(parsed)) throw new Error("Invalid Gemini stream frame.");
+      return parsed;
+    });
+  }
+}
+
 function extractErrorCode(responseJson: unknown): number | undefined {
   const code = getNestedValue<number>(responseJson, [0, 5, 2, 0, 1, 0], -1);
   return typeof code === "number" && code >= 0 ? code : undefined;
@@ -281,8 +299,10 @@ export function parseGeminiStreamGenerateResponse(rawText: string): {
   images: GeminiWebCandidateImage[];
   errorCode?: number;
 } {
-  const responseJson = JSON.parse(trimGeminiJsonEnvelope(rawText)) as unknown;
-  const errorCode = extractErrorCode(responseJson);
+  const responseJson = parseGeminiFrames(rawText);
+  const errorCode = responseJson
+    .map((part) => extractErrorCode([part]))
+    .find((code) => code !== undefined);
 
   const parts = Array.isArray(responseJson) ? responseJson : [];
   let bodyIndex = 0;
@@ -316,7 +336,10 @@ export function parseGeminiStreamGenerateResponse(rawText: string): {
     ? (getNestedValue<string | null>(firstCandidate, [22, 0], null) ?? textRaw)
     : textRaw;
   const thoughts = getNestedValue<string | null>(firstCandidate, [37, 0, 0], null);
-  const metadata = getNestedValue<unknown>(body, [1], []);
+  const responseMetadata = getNestedValue<unknown>(body, [1], []);
+  const candidateId = getNestedValue<unknown>(firstCandidate, [0], null);
+  const metadata = Array.isArray(responseMetadata) ? [...responseMetadata] : responseMetadata;
+  if (Array.isArray(metadata) && typeof candidateId === "string") metadata[2] = candidateId;
 
   const images: GeminiWebCandidateImage[] = [];
 
@@ -440,7 +463,7 @@ export async function runGeminiWebOnce(input: GeminiWebRunInput): Promise<Gemini
   } catch (error) {
     let responseJson: unknown = null;
     try {
-      responseJson = JSON.parse(trimGeminiJsonEnvelope(rawResponseText)) as unknown;
+      responseJson = parseGeminiFrames(rawResponseText);
     } catch {
       responseJson = null;
     }
@@ -463,7 +486,7 @@ export async function runGeminiWebWithFallback(
 ): Promise<GeminiWebRunOutput & { effectiveModel: GeminiWebModelId }> {
   const attempt = await runGeminiWebOnce(input);
   if (isGeminiModelUnavailable(attempt.errorCode) && input.model !== FALLBACK_GEMINI_WEB_MODEL) {
-    if (input.allowModelFallback === false) {
+    if (input.allowModelFallback === false || input.model === "gemini-4-argon") {
       throw new Error(
         `Requested Gemini web model ${input.model} is unavailable and model fallback is disabled.`,
       );

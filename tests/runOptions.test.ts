@@ -309,7 +309,7 @@ describe("resolveRunOptionsFromConfig", () => {
     expect(runOptions.effectiveModelId).toBe("gemini-3.1-pro-preview");
   });
 
-  it.each(["gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.1-pro"])(
+  it.each(["gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.1-pro", "gemini-4-argon"])(
     "accepts browser engine explicitly set for %s",
     (model) => {
       const { resolvedEngine, runOptions } = resolveRunOptionsFromConfig({
