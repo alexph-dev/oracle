@@ -107,13 +107,13 @@ async function resumeBrowserSessionInternal(
     await close?.().catch(() => undefined);
   };
 
-  if (!runtime.chromePort && !runtime.chromeBrowserWSEndpoint) {
+  const liveRuntime = (await refreshAttachRuntime(runtime).catch(() => runtime)) ?? runtime;
+  if (!liveRuntime.chromePort && !liveRuntime.chromeBrowserWSEndpoint) {
     logger("No running Chrome detected; reopening browser to locate the session.");
     return recoverSession(runtime, config);
   }
 
   try {
-    const liveRuntime = (await refreshAttachRuntime(runtime).catch(() => runtime)) ?? runtime;
     const host = liveRuntime.chromeHost ?? "127.0.0.1";
     const port =
       liveRuntime.chromePort ?? inferPortFromBrowserWSEndpoint(liveRuntime.chromeBrowserWSEndpoint);
@@ -130,8 +130,24 @@ async function resumeBrowserSessionInternal(
           logger,
           signal: deps.signal,
         })) as TargetInfoLite[]);
-    const targetList = (await cancellation.call(listTargets)) as TargetInfoLite[];
+    let targetList: TargetInfoLite[];
+    try {
+      targetList = await cancellation.call(listTargets);
+    } catch (error) {
+      cancellation.check();
+      // Refusal at the refreshed endpoint establishes absence. Approval, timeout,
+      // and read failures do not establish that it is safe to open another tab.
+      if (error && typeof error === "object" && "code" in error && error.code === "ECONNREFUSED") {
+        logger("Chrome endpoint is no longer listening; reopening browser to locate the session.");
+        return recoverSession(liveRuntime, config);
+      }
+      throw error;
+    }
     const target = pickTarget(targetList, liveRuntime);
+    if (!target) {
+      logger("No Chrome targets remain; reopening browser to locate the session.");
+      return recoverSession(liveRuntime, config);
+    }
     const connection = await cancellation.acquire(
       () =>
         browserWSEndpoint && !deps.connect
@@ -299,21 +315,20 @@ async function resumeBrowserSessionInternal(
       throw new BrowserRunCancelledError();
     }
     const message = error instanceof Error ? error.message : String(error);
-    logger(
-      `Existing Chrome reattach failed (${message}); reopening browser to locate the session.`,
-    );
-    return recoverSession(runtime, config);
+    logger(`Existing Chrome reattach failed (${message}); preserving browser for a later retry.`);
+    throw error;
   }
 }
 
 async function refreshAttachRuntime(
   runtime: BrowserRuntimeMetadata,
 ): Promise<BrowserRuntimeMetadata | null> {
-  if (!runtime.chromeProfileRoot) {
+  const profileRoot = runtime.chromeProfileRoot ?? runtime.userDataDir;
+  if (!profileRoot) {
     return runtime;
   }
   const host = runtime.chromeHost ?? "127.0.0.1";
-  const activePort = await readDevToolsActivePortInfo(runtime.chromeProfileRoot, {
+  const activePort = await readDevToolsActivePortInfo(profileRoot, {
     host,
   });
   if (!activePort) {

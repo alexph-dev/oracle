@@ -4,6 +4,7 @@
 
 ### Local integration fixes
 
+- Browser: verify Chat/Work follow-up submission by stable turn identity when old exchanges are virtualized, and refresh saved profile endpoints before reattachment without launching replacement browsers on ambiguous connection or response errors.
 - Gemini: add subscription-backed `gemini-4-argon` defaulting to High thinking with no silent fallback, parse framed web responses, and continue saved local/remote web conversations with their original model and browser profile.
 - Browser: recognize the exact GPT-6 model radio for Latest requests and preserve its observed label in verified selection evidence.
 - Browser: create macOS hidden-window runs minimized without activation, using focus emulation for input; negative off-screen coordinates are clamped onto the desktop by Chrome. Preserve normal visible launches and recoverable responses.
@@ -12,6 +13,15 @@
 - Browser: reuse Browser Harness's endpoint-scoped macOS approval helper while a local browser handshake is pending; stop the helper and its native child on completion, error, or timeout.
 - Browser: honor the current model and effort when continuing a saved conversation instead of silently restoring its parent model; verify model selection on resumed local and remote browser runs.
 - Browser: make saved ChatGPT `--followup` sessions unarchive only their exact conversation (archived banner or Chat/Work header menu) before prompt preparation, fail closed if navigation resolves elsewhere, and keep the child conversation unarchived.
+
+## 0.21.6 - 2026-10-16
+
+**Highlights:** Report failed browser answers correctly and recover completed Deep Research reports without reopening Chrome.
+
+- Browser: reject terminal “Thinking failed” turns with or without Retry instead of saving them as successful answers, while preserving ordinary prose and active-generation safeguards; fixes #565, thanks @postoso.
+- CLI: skip stale Deep Research tool-call wrappers after automatic reattachment so completed sessions display the recovered report without reopening Chrome; thanks @devYRPauli.
+- CLI: keep session listings newest-first when legacy metadata lacks a creation time, point truncation hints at supported flags, and list the missing browser controls in advanced help; thanks @postoso.
+- Dependencies: refresh provider and MCP SDKs, validation and terminal helpers, lint/test tooling, DevTools protocol, and the Hono adapter, URI parser, protobuf and Vite overrides within the two-day cooldown; retain Node >=24 and Undici 7.
 
 ## 0.21.5 - 2026-10-11
 

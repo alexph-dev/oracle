@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { describe, expect, test, vi } from "vitest";
 import { resumeBrowserSession, __test__ } from "../../src/browser/reattach.js";
 import * as chromeLifecycle from "../../src/browser/chromeLifecycle.js";
@@ -107,17 +107,20 @@ describe("resumeBrowserSession", () => {
       answerMarkdown: "recovered",
     }));
     try {
-      await resumeBrowserSession(
-        {
-          chromePort: 9222,
-          chromeBrowserWSEndpoint: "ws://127.0.0.1:9222/devtools/browser/approval-fixture",
-          chromeTargetId: "saved-tab",
-          tabUrl: "https://chatgpt.com/c/saved",
-        },
-        { approvalWaitMs: 300_000 },
-        logger,
-        { recoverSession },
-      );
+      await expect(
+        resumeBrowserSession(
+          {
+            chromePort: 9222,
+            chromeBrowserWSEndpoint: "ws://127.0.0.1:9222/devtools/browser/approval-fixture",
+            chromeTargetId: "saved-tab",
+            tabUrl: "https://chatgpt.com/c/saved",
+          },
+          { approvalWaitMs: 300_000 },
+          logger,
+          { recoverSession },
+        ),
+      ).rejects.toThrow("synthetic stop after attach");
+      expect(recoverSession).not.toHaveBeenCalled();
       expect(list).toHaveBeenCalledWith(
         expect.objectContaining({ approvalWaitMs: 300_000, logger }),
       );
@@ -425,61 +428,191 @@ describe("resumeBrowserSession", () => {
     );
   });
 
-  test("closes the attached client before falling back to recovery", async () => {
-    const runtime = {
-      chromePort: 51559,
-      chromeHost: "127.0.0.1",
-      chromeTargetId: "target-1",
-      tabUrl: "https://chatgpt.com/c/abc",
-    };
-    const listTargets = vi.fn(async () => {
-      return [{ targetId: "target-1", type: "page", url: runtime.tabUrl }] satisfies FakeTarget[];
-    }) as unknown as () => Promise<FakeTarget[]>;
-    const evaluate = vi.fn(async ({ expression }: { expression: string }) => {
-      if (expression === "location.href") {
-        return { result: { value: runtime.tabUrl } };
-      }
-      if (expression === "1+1") {
-        return { result: { value: 2 } };
-      }
-      return { result: { value: null } };
-    });
-    const close = vi.fn(async () => {});
-    const connect = vi.fn(
-      async () =>
-        ({
-          Runtime: { enable: vi.fn(), evaluate },
-          DOM: { enable: vi.fn() },
-          close,
-        }) satisfies FakeClient,
-    ) as unknown as (options?: unknown) => Promise<ChromeClient>;
-    const waitForAssistantResponse = vi.fn(async () => ({
-      text: "must not be captured from an unhydrated shell",
-      html: "",
-      meta: { messageId: "m1", turnId: "conversation-turn-1" },
-    }));
-    const waitForConversationHydration = vi.fn(async () => {
-      throw new Error("saved conversation did not hydrate");
-    });
-    const recoverSession = vi.fn(async () => ({
-      answerText: "fallback",
-      answerMarkdown: "fallback-md",
-    }));
-    const logger = vi.fn() as BrowserLogger;
+  test.each(["enable", "ping", "hydration", "response", "markdown", "research"])(
+    "preserves an existing tab when %s fails and closes the attached client",
+    async (stage) => {
+      const failure = new Error(`saved conversation ${stage} failed`);
+      const runtime = {
+        chromePort: 51559,
+        chromeHost: "127.0.0.1",
+        chromeTargetId: "target-1",
+        tabUrl: "https://chatgpt.com/c/abc",
+      };
+      const listTargets = vi.fn(async () => {
+        return [{ targetId: "target-1", type: "page", url: runtime.tabUrl }] satisfies FakeTarget[];
+      }) as unknown as () => Promise<FakeTarget[]>;
+      const evaluate = vi.fn(async ({ expression }: { expression: string }) => {
+        if (expression === "location.href") {
+          return { result: { value: runtime.tabUrl } };
+        }
+        if (expression === "1+1") {
+          if (stage === "ping") throw failure;
+          return { result: { value: 2 } };
+        }
+        return { result: { value: null } };
+      });
+      const close = vi.fn(async () => {});
+      const connect = vi.fn(
+        async () =>
+          ({
+            Runtime: {
+              enable: vi.fn(() => {
+                if (stage === "enable") throw failure;
+              }),
+              evaluate,
+            },
+            DOM: { enable: vi.fn() },
+            close,
+          }) satisfies FakeClient,
+      ) as unknown as (options?: unknown) => Promise<ChromeClient>;
+      const waitForAssistantResponse = vi.fn(async () => {
+        if (stage === "response") throw failure;
+        return {
+          text: "captured answer",
+          html: "",
+          meta: { messageId: "m1", turnId: "conversation-turn-1" },
+        };
+      });
+      const waitForConversationHydration = vi.fn(async () => {
+        if (stage === "hydration") throw failure;
+        return 2;
+      });
+      const captureAssistantMarkdown = vi.fn(async () => {
+        if (stage === "markdown") throw failure;
+        return "captured markdown";
+      });
+      const waitForDeepResearchCompletion = vi.fn(async () => {
+        throw failure;
+      });
+      const recoverSession = vi.fn(async () => ({
+        answerText: "fallback",
+        answerMarkdown: "fallback-md",
+      }));
+      const logger = vi.fn() as BrowserLogger;
 
-    const result = await resumeBrowserSession(runtime, {}, logger, {
-      listTargets,
-      connect,
-      waitForAssistantResponse,
-      waitForConversationHydration,
-      recoverSession,
-    });
+      await expect(
+        resumeBrowserSession(
+          runtime,
+          stage === "research" ? { researchMode: "deep" } : {},
+          logger,
+          {
+            listTargets,
+            connect,
+            waitForAssistantResponse,
+            waitForConversationHydration,
+            captureAssistantMarkdown,
+            waitForDeepResearchCompletion,
+            recoverSession,
+          },
+        ),
+      ).rejects.toBe(failure);
 
-    expect(result.answerText).toBe("fallback");
-    expect(close).toHaveBeenCalledOnce();
-    expect(waitForAssistantResponse).not.toHaveBeenCalled();
-    expect(recoverSession).toHaveBeenCalled();
-  });
+      expect(close).toHaveBeenCalledOnce();
+      if (["enable", "ping", "hydration", "research"].includes(stage)) {
+        expect(waitForAssistantResponse).not.toHaveBeenCalled();
+      }
+      expect(recoverSession).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(["stale port", "missing endpoint", "explicit profile root"])(
+    "refreshes the profile endpoint before reattach with %s",
+    async (savedEndpoint) => {
+      const profileDir = await mkdtemp(path.join(os.tmpdir(), "oracle-reattach-port-"));
+      const endpoint = "ws://127.0.0.1:57913/devtools/browser/current";
+      const tabUrl = "https://chatgpt.com/c/saved";
+      const recoverSession = vi.fn(async () => ({
+        answerText: "fallback",
+        answerMarkdown: "fallback",
+      }));
+      const list = vi
+        .spyOn(chromeLifecycle, "listRemoteChromeTargets")
+        .mockResolvedValue([{ targetId: "saved-tab", type: "page", url: tabUrl }]);
+      const connect = vi.fn(async () => ({
+        Runtime: {
+          enable: vi.fn(),
+          evaluate: vi.fn(async ({ expression }: { expression: string }) => ({
+            result: { value: expression === "location.href" ? tabUrl : 2 },
+          })),
+        },
+        close: vi.fn(async () => {}),
+      })) as unknown as (options?: unknown) => Promise<ChromeClient>;
+      try {
+        await writeFile(
+          path.join(profileDir, "DevToolsActivePort"),
+          "57913\n/devtools/browser/current\n",
+        );
+        const result = await resumeBrowserSession(
+          {
+            ...(savedEndpoint === "explicit profile root"
+              ? { chromeProfileRoot: profileDir, userDataDir: path.join(profileDir, "unused") }
+              : { userDataDir: profileDir }),
+            ...(savedEndpoint === "missing endpoint" ? {} : { chromePort: 12345 }),
+            chromeTargetId: "saved-tab",
+            tabUrl,
+          },
+          {},
+          vi.fn<(message: string) => void>(),
+          {
+            connect,
+            recoverSession,
+            waitForConversationHydration: vi.fn(async () => 2),
+            waitForAssistantResponse: vi.fn(async () => ({ text: "saved answer", meta: {} })),
+            captureAssistantMarkdown: vi.fn(async () => "saved answer"),
+          },
+        );
+        expect(result.answerText).toBe("saved answer");
+        expect(result.captureTarget).toMatchObject({ port: 57913, targetId: "saved-tab" });
+        expect(list).toHaveBeenCalledWith(
+          expect.objectContaining({ port: 57913, browserWSEndpoint: endpoint }),
+        );
+        expect(connect).toHaveBeenCalledWith(
+          expect.objectContaining({ target: endpoint, targetId: "saved-tab" }),
+        );
+        expect(recoverSession).not.toHaveBeenCalled();
+      } finally {
+        list.mockRestore();
+        await rm(profileDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test.each(["no targets", "connection refused", "discovery error"])(
+    "recovers only confirmed absence during %s",
+    async (scenario) => {
+      const failure = Object.assign(new Error("discovery failed"), {
+        code: scenario === "connection refused" ? "ECONNREFUSED" : "ETIMEDOUT",
+      });
+      const recoverSession = vi.fn(async () => ({
+        answerText: "recovered",
+        answerMarkdown: "recovered",
+      }));
+      const connect = vi.fn(async () => {
+        throw new Error("no discovered target to attach");
+      });
+      const execution = resumeBrowserSession(
+        { chromePort: 9222 },
+        {},
+        vi.fn<(message: string) => void>(),
+        {
+          listTargets: vi.fn(async () => {
+            if (scenario === "no targets") return [];
+            throw failure;
+          }),
+          connect,
+          recoverSession,
+        },
+      );
+      if (scenario === "discovery error") {
+        await expect(execution).rejects.toBe(failure);
+        expect(recoverSession).not.toHaveBeenCalled();
+      } else {
+        await expect(execution).resolves.toMatchObject({ answerText: "recovered" });
+        expect(recoverSession).toHaveBeenCalledOnce();
+      }
+      expect(connect).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("reattach helpers", () => {

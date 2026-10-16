@@ -336,6 +336,32 @@ export async function submitPrompt(
   if (deps.webSearch) await activateWebSearch(runtime, input, prompt, logger);
   await warnIfChatListRateLimited(runtime, logger);
 
+  // Snapshot before dispatch: virtualized Chat/Work exchanges can unmount while
+  // a fast answer completes, so their mounted count is not a submission receipt.
+  const snapshot = await runtime.evaluate({
+    expression: `(() => {
+      const turns = ${buildConversationTurnListExpression()};
+      return {
+        turnKeys: turns.map(node => node.getAttribute?.('data-turn-key') || null),
+        href: location.href,
+      };
+    })()`,
+    returnByValue: true,
+  });
+  const commitBaseline = snapshot.result?.value as PromptCommitBaseline | undefined;
+  if (
+    snapshot.exceptionDetails ||
+    !Array.isArray(commitBaseline?.turnKeys) ||
+    !commitBaseline.turnKeys.every((key) => key === null || typeof key === "string") ||
+    typeof commitBaseline.href !== "string" ||
+    !composerNavigationIdentityFromUrl(commitBaseline.href)
+  ) {
+    throw new BrowserAutomationError(
+      "Could not read the conversation before prompt submission; nothing was sent.",
+      { stage: "submit-prompt", code: "prompt-commit-baseline-unavailable" },
+    );
+  }
+
   // Install before the click: a short answer can complete while commit verification runs.
   await runtime
     .evaluate({
@@ -370,6 +396,7 @@ export async function submitPrompt(
     commitTimeoutMs,
     logger,
     deps.baselineTurns ?? undefined,
+    commitBaseline,
   );
 }
 
@@ -1171,12 +1198,18 @@ function sendButtonTimeoutMs(
     : 45_000;
 }
 
+interface PromptCommitBaseline {
+  turnKeys: Array<string | null>;
+  href: string;
+}
+
 async function verifyPromptCommitted(
   Runtime: ChromeClient["Runtime"],
   prompt: string,
   timeoutMs: number,
   logger?: BrowserLogger,
   baselineTurns?: number,
+  commitBaseline?: PromptCommitBaseline,
 ): Promise<number | null> {
   const deadline = Date.now() + timeoutMs;
   const encodedPrompt = JSON.stringify(prompt.trim());
@@ -1204,6 +1237,10 @@ async function verifyPromptCommitted(
     }
   }
   const baselineLiteral = baseline ?? -1;
+  const keyedBaseline = commitBaseline?.turnKeys?.at(-1) ? commitBaseline : null;
+  const baselineIdentity = keyedBaseline
+    ? composerNavigationIdentityFromUrl(keyedBaseline.href)
+    : null;
   // Learned: ChatGPT can echo/format text; normalize markdown and use prefix matches to detect the sent prompt.
   const script = `(() => {
 		    const editor = document.querySelector(${primarySelectorLiteral});
@@ -1248,6 +1285,25 @@ async function verifyPromptCommitted(
 		        (normalizedPromptPrefix.length > 30 && lastTurn.includes(normalizedPromptPrefix)));
 		    const baseline = ${baselineLiteral};
 		    const hasNewTurn = baseline < 0 ? false : normalizedTurns.length > baseline;
+
+      // Stable exchange keys survive remounts. A matching user message must be
+      // in an unseen exchange AFTER the retained pre-send tail, not just newly
+      // mounted historical content. Losing that anchor remains ambiguous.
+      const keyedBaseline = ${JSON.stringify(keyedBaseline)};
+      const turnKeys = articles.map(node => node.getAttribute?.('data-turn-key') || null);
+      const anchorIndex = keyedBaseline
+        ? turnKeys.indexOf(keyedBaseline.turnKeys.at(-1)) : -1;
+      const userSelector = '[data-message-author-role="user"], [data-turn="user"], [data-content-search-unit-key$=":user"], [data-chatgpt-search-unit-key$=":user"]';
+      const newUserMatched = Boolean(keyedBaseline &&
+        anchorIndex >= 0 && articles.some((node, index) => {
+          if (index <= anchorIndex || !turnKeys[index] || keyedBaseline.turnKeys.includes(turnKeys[index])) return false;
+          const users = node.matches?.(userSelector) ? [node] : Array.from(node.querySelectorAll(userSelector));
+          return normalizedPrompt.length > 0 && users.some(user => {
+            const text = normalize(user.innerText);
+            return text.includes(normalizedPrompt) ||
+              (normalizedPromptPrefix.length > 30 && text.includes(normalizedPromptPrefix));
+          });
+        }));
 		    const stopVisible = Boolean(document.querySelector(${stopSelectorLiteral}));
 		    const assistantVisible = Boolean(
 		      document.querySelector(${assistantSelectorLiteral}) ||
@@ -1267,6 +1323,7 @@ async function verifyPromptCommitted(
 	      prefixMatched,
 	      lastMatched,
 	      hasNewTurn,
+        newUserMatched,
 	      stopVisible,
       assistantVisible,
       composerCleared,
@@ -1290,10 +1347,23 @@ async function verifyPromptCommitted(
     const matchesPrompt = Boolean(info?.lastMatched || info?.userMatched || info?.prefixMatched);
     const baselineUnknown =
       typeof info?.baseline === "number" ? info.baseline < 0 : baselineLiteral < 0;
-    if (matchesPrompt && (baselineUnknown || info?.hasNewTurn)) {
+    const currentIdentity = info?.href ? composerNavigationIdentityFromUrl(info.href) : null;
+    const sameConversation = Boolean(
+      baselineIdentity &&
+      currentIdentity &&
+      baselineIdentity.origin === currentIdentity.origin &&
+      baselineIdentity.conversationId !== null &&
+      baselineIdentity.conversationId === currentIdentity.conversationId,
+    );
+    if (
+      keyedBaseline
+        ? sameConversation && info?.newUserMatched && info?.composerCleared
+        : matchesPrompt && (baselineUnknown || info?.hasNewTurn)
+    ) {
       return typeof turnsCount === "number" && Number.isFinite(turnsCount) ? turnsCount : null;
     }
     const fallbackCommit =
+      !keyedBaseline &&
       info?.composerCleared &&
       Boolean(info?.hasNewTurn) &&
       ((info?.stopVisible ?? false) || info?.assistantVisible || info?.inConversation);
@@ -1332,6 +1402,7 @@ interface CommitProbeState {
   prefixMatched?: boolean;
   lastMatched?: boolean;
   hasNewTurn?: boolean;
+  newUserMatched?: boolean;
   stopVisible?: boolean;
   assistantVisible?: boolean;
   composerCleared?: boolean;
@@ -1352,6 +1423,7 @@ function summarizeCommitProbe(probe: CommitProbeState): Record<string, unknown> 
     prefixMatched: probe.prefixMatched,
     lastMatched: probe.lastMatched,
     hasNewTurn: probe.hasNewTurn,
+    newUserMatched: probe.newUserMatched,
     stopVisible: probe.stopVisible,
     assistantVisible: probe.assistantVisible,
     composerCleared: probe.composerCleared,
