@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Browser: attach and harvest only HTTPS tabs on the exact ChatGPT hosts, rejecting lookalike hosts and unrelated pages titled ChatGPT; thanks @SebTardif.
+- Dependencies: refresh the OpenAI SDK, dotenv, qs, Puppeteer and DevTools types within the two-day cooldown, plus CI and release action pins; retain Node >=24 and Undici 7.
+
 ### Local integration fixes
 
 - Browser: verify Chat/Work follow-up submission by stable turn identity when old exchanges are virtualized, and refresh saved profile endpoints before reattachment without launching replacement browsers on ambiguous connection or response errors.
