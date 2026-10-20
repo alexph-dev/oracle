@@ -47,6 +47,12 @@ describe("prompt commit in virtualized Chat/Work conversations", () => {
       accepted: true,
     },
     {
+      name: "matching new user turn with an answer but one non-whitespace character remains staged",
+      keys: ["old-2", "old-3", "old-4", "new"],
+      remainingComposer: "x",
+      accepted: false,
+    },
+    {
       name: "collapsed long user prompt retains its meaningful prefix",
       keys: ["old-2", "old-3", "old-4", "new"],
       submittedPrompt: longPrompt,
@@ -118,7 +124,15 @@ describe("prompt commit in virtualized Chat/Work conversations", () => {
     },
   ])(
     "$name",
-    async ({ keys, user, submittedPrompt = prompt, afterUrl, snapshotFailure, accepted }) => {
+    async ({
+      keys,
+      user,
+      submittedPrompt = prompt,
+      afterUrl,
+      snapshotFailure,
+      remainingComposer = "\n",
+      accepted,
+    }) => {
       vi.useFakeTimers();
       try {
         let editorText = "";
@@ -183,7 +197,7 @@ describe("prompt commit in virtualized Chat/Work conversations", () => {
           dispatchMouseEvent: vi.fn(async ({ type }: { type: string }) => {
             if (type !== "mouseReleased") return;
             // A complete response can already be visible at the first commit poll.
-            editorText = "\n";
+            editorText = remainingComposer;
             if (afterUrl) location.href = afterUrl;
             while (conversation.children.length) conversation.children[0]?.remove();
             keys.forEach((key, index) =>
@@ -230,6 +244,13 @@ describe("prompt commit in virtualized Chat/Work conversations", () => {
                 : "prompt-commit-timeout",
             },
           });
+          if (remainingComposer === "x") {
+            expect(outcome.error).toMatchObject({
+              details: {
+                commitProbe: { newUserMatched: true, composerCleared: false, editorLength: 1 },
+              },
+            });
+          }
         }
         expect(input.dispatchMouseEvent).toHaveBeenCalledTimes(snapshotFailure ? 0 : 3);
         expect(input.dispatchKeyEvent).not.toHaveBeenCalled();

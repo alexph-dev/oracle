@@ -140,6 +140,47 @@ describe("resumeBrowserSession", () => {
     }
   });
 
+  test.each([true, false])(
+    "reattaches the discovered tab with the saved noFocus=%s policy without recovery on attach error",
+    async (noFocus) => {
+      const list = vi
+        .spyOn(chromeLifecycle, "listRemoteChromeTargets")
+        .mockResolvedValue([
+          { targetId: "saved-tab", type: "page", url: "https://chatgpt.com/c/saved" },
+        ]);
+      const connect = vi
+        .spyOn(chromeLifecycle, "connectToRemoteChromeTarget")
+        .mockRejectedValue(new Error("synthetic stop after attach"));
+      const recoverSession = vi.fn(async () => ({
+        answerText: "recovered",
+        answerMarkdown: "recovered",
+      }));
+      try {
+        await expect(
+          resumeBrowserSession(
+            {
+              chromePort: 9222,
+              chromeBrowserWSEndpoint: "ws://127.0.0.1:9222/devtools/browser/no-focus-fixture",
+              tabUrl: "https://chatgpt.com/c/saved",
+            },
+            { noFocus },
+            vi.fn<(message: string) => void>(),
+            { recoverSession },
+          ),
+        ).rejects.toThrow("synthetic stop after attach");
+        expect(recoverSession).not.toHaveBeenCalled();
+        expect(connect).toHaveBeenCalledOnce();
+        const options = connect.mock.calls[0]?.[3];
+        expect(options?.targetId).toBe("saved-tab");
+        if (noFocus) expect(options).toMatchObject({ background: true });
+        else expect(options).not.toHaveProperty("background");
+      } finally {
+        list.mockRestore();
+        connect.mockRestore();
+      }
+    },
+  );
+
   test.each([false, true])(
     "captures the answer when final identity lookup fails=%s",
     async (identityFails) => {

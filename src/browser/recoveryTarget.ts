@@ -6,7 +6,7 @@ import type {
 import { randomUUID } from "node:crypto";
 import { sessionStore } from "../sessionStore.js";
 import { connectToRemoteChromeTarget, createChromePageTarget } from "./chromeLifecycle.js";
-import { resolveBrowserApprovalWait } from "./config.js";
+import { resolveBrowserApprovalWait, resolveBrowserNoFocus } from "./config.js";
 import { extractConversationIdFromUrl } from "./reattachHelpers.js";
 import { STOP_BUTTON_SELECTORS } from "./constants.js";
 import type { BrowserLogger } from "./types.js";
@@ -184,8 +184,16 @@ async function retireOwnedBrowserTarget(
         config?.hideWindow && !config.headless && !config.attachRunning && !config.remoteChrome,
       );
       const replacementId = hiddenLocal
-        ? await createChromePageTarget(capture.port, logger, capture.host, true)
-        : (await Target.createTarget({ url: "about:blank" })).targetId;
+        ? await createChromePageTarget(capture.port, logger, capture.host, {
+            hideWindow: true,
+            background: resolveBrowserNoFocus(config),
+          })
+        : (
+            await Target.createTarget({
+              url: "about:blank",
+              ...(resolveBrowserNoFocus(config) ? { background: true } : {}),
+            })
+          ).targetId;
       if (!replacementId) return;
     }
     if (await targetHasActiveController(metadata, capture)) return;

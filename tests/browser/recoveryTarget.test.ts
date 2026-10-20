@@ -165,31 +165,32 @@ const harvested = (patch: Partial<ChatGptTabSummary> = {}): ChatGptTabSummary =>
 });
 
 describe("owned recovery target retirement", () => {
-  test("retiring the last hidden local target keeps its replacement off-screen without activation", async () => {
-    let activated = false;
-    createTarget.mockImplementation(async () => {
-      activated = true;
-      return { targetId: "visible-replacement" };
-    });
-    vi.mocked(createChromePageTarget).mockResolvedValue("hidden-replacement");
-    const connection = vi.mocked(connectToRemoteChromeTarget).getMockImplementation();
-    const client = await connection!("127.0.0.1", 9222, () => {}, {});
-    vi.mocked(client.client.Target.getTargets).mockResolvedValue({
-      targetInfos: [{ type: "page", targetId: "owned" }] as never,
-    });
-    await sessionStore.updateSession(metadata.id, {
-      browser: { ...metadata.browser, config: { hideWindow: true } },
-    });
-    await completeOwnedBrowserHarvest(metadata.id, harvested(), integrity, () => {});
-    expect(activated).toBe(false);
-    expect(createChromePageTarget).toHaveBeenCalledWith(
-      9222,
-      expect.any(Function),
-      "127.0.0.1",
-      true,
-    );
-    expect(closeTarget).toHaveBeenCalledExactlyOnceWith({ targetId: "owned" });
-  });
+  test.each([false, true])(
+    "retiring the last hidden target preserves minimized placement (noFocus=%s)",
+    async (noFocus) => {
+      let activated = false;
+      createTarget.mockImplementation(async () => {
+        activated = true;
+        return { targetId: "visible-replacement" };
+      });
+      vi.mocked(createChromePageTarget).mockResolvedValue("hidden-replacement");
+      const connection = vi.mocked(connectToRemoteChromeTarget).getMockImplementation();
+      const client = await connection!("127.0.0.1", 9222, () => {}, {});
+      vi.mocked(client.client.Target.getTargets).mockResolvedValue({
+        targetInfos: [{ type: "page", targetId: "owned" }] as never,
+      });
+      await sessionStore.updateSession(metadata.id, {
+        browser: { ...metadata.browser, config: { hideWindow: true, noFocus } },
+      });
+      await completeOwnedBrowserHarvest(metadata.id, harvested(), integrity, () => {});
+      expect(activated).toBe(false);
+      expect(createChromePageTarget).toHaveBeenCalledWith(9222, expect.any(Function), "127.0.0.1", {
+        hideWindow: true,
+        background: noFocus,
+      });
+      expect(closeTarget).toHaveBeenCalledExactlyOnceWith({ targetId: "owned" });
+    },
+  );
 
   test("harvest saves the full answer and completes the session before closing only its target", async () => {
     await completeOwnedBrowserHarvest(metadata.id, harvested(), integrity, () => {});

@@ -65,7 +65,10 @@ import {
 import { INPUT_SELECTORS } from "./constants.js";
 import { uploadAttachmentViaDataTransfer } from "./actions/remoteFileTransfer.js";
 import { ensureThinkingTime } from "./actions/thinkingTime.js";
-import { throwIfAssistantUiError } from "./actions/assistantResponse.js";
+import {
+  isGeneratedImageAssistantAnswer,
+  throwIfAssistantUiError,
+} from "./actions/assistantResponse.js";
 import {
   finalizeProviderNativeCapture,
   type ProviderNativeCaptureSummary,
@@ -122,6 +125,12 @@ import {
 import { collectGeneratedImageArtifacts, readAssistantGeneratedImages } from "./chatgptImages.js";
 import { collectChatGptFileArtifacts } from "./chatgptFiles.js";
 import { runProviderSubmissionFlow } from "./providerDomFlow.js";
+import {
+  activateWithoutFocusEmulation,
+  bringChromeForwardForUser,
+  enableFocusEmulation,
+  shouldActivateBeforeTrustedInput,
+} from "./focusEmulation.js";
 import { chatgptDomProvider } from "./providers/index.js";
 import { resolveAttachRunningConnection } from "./attachRunning.js";
 import { connectToExistingChatGptTab } from "./liveTabs.js";
@@ -256,29 +265,6 @@ function shouldApplyThinkingTimeSelection(
   return config.thinkingTime !== undefined;
 }
 
-/**
- * Make the page behave like a focused foreground tab.
- *
- * The send button is activated with trusted CDP input events dispatched at
- * viewport coordinates. Chrome delivers those only to a window that is being
- * composited, so a hidden (`--browser-hide-window`), minimized, or occluded
- * window swallows the click while the automation still believes it clicked.
- * Soft-fails: focus emulation is an optimization, never a hard requirement.
- */
-async function enableFocusEmulation(
-  client: ChromeClient,
-  logger: BrowserLogger,
-  label: string,
-): Promise<void> {
-  try {
-    await client.Emulation.setFocusEmulationEnabled({ enabled: true });
-    logger(`[browser] Focus emulation enabled for ${label}`);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    logger(`[browser] Focus emulation unavailable: ${message}`);
-  }
-}
-
 function listIgnoredRemoteChromeFlags(config: {
   attachRunning?: ResolvedBrowserConfig["attachRunning"];
   headless?: ResolvedBrowserConfig["headless"];
@@ -362,7 +348,7 @@ async function waitForAssistantOrGeneratedImageResponse(params: {
     params.expectedConversationId,
   );
   if (response) {
-    if (response.html?.includes("/backend-api/estuary/content?id=file_")) {
+    if (response.text.trim() === "Generated image" || isGeneratedImageAssistantAnswer(response)) {
       params.logger("[browser] Captured generated image response before text appeared.");
     }
     return response;
@@ -402,17 +388,12 @@ async function pollGeneratedImageOrTextAssistantResponse(
         undefined,
         expectedConversationId,
       ).catch(() => null);
-      const relaxedHtml = typeof relaxedSnapshot?.html === "string" ? relaxedSnapshot.html : "";
-      if (
-        !relaxedSnapshot?.uiError &&
-        relaxedHtml.includes("/backend-api/estuary/content?id=file_")
-      ) {
+      if (!relaxedSnapshot?.uiError && isGeneratedImageAssistantAnswer(relaxedSnapshot)) {
         snapshot = relaxedSnapshot;
       }
     }
     const text = typeof snapshot?.text === "string" ? snapshot.text.trim() : "";
     const html = typeof snapshot?.html === "string" ? snapshot.html : "";
-    const hasGeneratedImage = html.includes("/backend-api/estuary/content?id=file_");
     if (!text || isImageOnlyUiChromeText(text)) {
       const images = await readAssistantGeneratedImages(
         Runtime,
@@ -427,7 +408,7 @@ async function pollGeneratedImageOrTextAssistantResponse(
         };
       }
     }
-    if (text && (hasGeneratedImage || !isImageOnlyUiChromeText(text))) {
+    if (text && !isImageOnlyUiChromeText(text)) {
       return {
         text,
         html,
@@ -1221,10 +1202,12 @@ async function runBrowserModeInternal(
         const connection = await cancellation.acquire(
           () =>
             connectWithNewTab(chrome.port, logger, "about:blank", chromeHost, {
-              fallbackToDefault: !strictTabIsolation,
+              // A no-focus launch has no startup page, so there is no default tab to fall back to.
+              fallbackToDefault: !strictTabIsolation && !(config.noFocus && !config.headless),
               retries: devtoolsRetries,
               retryDelayMs: 500,
               hideWindow: config.hideWindow && !config.headless,
+              background: config.noFocus,
             }),
           async (connection) => {
             await connection.client.close().catch(() => undefined);
@@ -1322,7 +1305,9 @@ async function runBrowserModeInternal(
     // The send button is clicked with trusted CDP input events at viewport
     // coordinates, which ChatGPT silently drops when the window is hidden or
     // occluded. Emulate focus so the page behaves like a foreground tab.
-    await enableFocusEmulation(client, logger, "local target");
+    const focusEmulated = await enableFocusEmulation(client, logger, "local target");
+    if (!config.hideWindow)
+      await activateWithoutFocusEmulation(Page, config.noFocus, focusEmulated, logger);
     removeDialogHandler = installJavaScriptDialogAutoDismissal(Page, logger);
     if (!profileIsPreSigned) {
       await Network.clearBrowserCookies();
@@ -1439,6 +1424,12 @@ async function runBrowserModeInternal(
           timeoutMs: config.timeoutMs,
           profileDir: userDataDir,
           keepBrowser: effectiveKeepBrowser,
+          onLoginRequired:
+            config.headless || config.hideWindow
+              ? undefined
+              : async () => {
+                  if (config.noFocus) await bringChromeForwardForUser(Page, logger, "sign-in");
+                },
         }),
       );
 
@@ -1693,7 +1684,11 @@ async function runBrowserModeInternal(
         runtime: Runtime,
         input: Input,
         page: Page,
-        background: process.platform === "darwin" && config.hideWindow && !config.headless,
+        // Still activates before the send; the fallback line was logged when the tab was set up.
+        activateBeforeTrustedInput:
+          process.platform === "darwin" && config.hideWindow && !config.headless
+            ? false
+            : shouldActivateBeforeTrustedInput(config.noFocus, focusEmulated, () => undefined),
         logger,
         timeoutMs: config.timeoutMs,
         inputTimeoutMs: config.inputTimeoutMs ?? undefined,
@@ -2382,6 +2377,9 @@ async function runBrowserModeInternal(
         `oracle --engine browser --browser-manual-login ` +
         `--browser-manual-login-profile-dir ${JSON.stringify(userDataDir)}`;
       await emitRuntimeHint();
+      if (config.noFocus && !config.headless && !config.hideWindow) {
+        await bringChromeForwardForUser(client?.Page, logger, "the Cloudflare check");
+      }
       logger("Cloudflare challenge detected; leaving browser open so you can complete the check.");
       logger(`Reuse this browser profile with: ${reuseProfileHint}`);
       throw new BrowserAutomationError(
@@ -2514,7 +2512,7 @@ async function runBrowserModeInternal(
               isolatedTargetId,
               logger,
               chromeHost,
-              config.hideWindow && !config.headless,
+              { background: config.noFocus, hideWindow: config.hideWindow && !config.headless },
             ),
           );
         if (!safeToClose) {
@@ -2529,7 +2527,10 @@ async function runBrowserModeInternal(
             chrome.port,
             logger,
             chromeHost,
-            config.hideWindow && !config.headless,
+            {
+              background: config.noFocus,
+              hideWindow: config.hideWindow && !config.headless,
+            },
           );
           if (!replacementTargetId) {
             logger(
@@ -2677,6 +2678,7 @@ async function waitForLogin({
   timeoutMs,
   profileDir,
   keepBrowser,
+  onLoginRequired,
 }: {
   runtime: ChromeClient["Runtime"];
   logger: BrowserLogger;
@@ -2685,6 +2687,7 @@ async function waitForLogin({
   timeoutMs: number;
   profileDir?: string;
   keepBrowser?: boolean;
+  onLoginRequired?: () => Promise<void>;
 }): Promise<void> {
   if (!manualLogin) {
     await ensureLoggedIn(runtime, logger, { appliedCookies });
@@ -2693,6 +2696,7 @@ async function waitForLogin({
   const waitMs = resolveManualLoginWaitMs(timeoutMs, Boolean(keepBrowser));
   const deadline = Date.now() + waitMs;
   let lastNotice = 0;
+  let loginWindowShown = false;
   while (Date.now() < deadline) {
     try {
       await ensureLoggedIn(runtime, logger, { appliedCookies });
@@ -2703,6 +2707,10 @@ async function waitForLogin({
       const sessionMissing = message?.toLowerCase().includes("session not detected");
       if (!loginDetected && !sessionMissing) {
         throw error;
+      }
+      if (!loginWindowShown) {
+        loginWindowShown = true;
+        await onLoginRequired?.();
       }
       const now = Date.now();
       if (now - lastNotice > 5000) {
@@ -2986,6 +2994,7 @@ async function runRemoteBrowserMode(
           connectToRemoteChrome(host, port, logger, "about:blank", browserWSEndpoint, {
             approvalWaitMs: browserWSEndpoint ? config.approvalWaitMs : undefined,
             fallbackToDefault: false,
+            background: config.noFocus,
           }),
         (connection) => connection.close(),
       );
@@ -3023,7 +3032,8 @@ async function runRemoteBrowserMode(
     await Promise.all(domainEnablers);
     if (config.browserTabRef) await claimBrowserTarget(Runtime, targetClaimId);
     removeDialogHandler = installJavaScriptDialogAutoDismissal(Page, logger);
-    await enableFocusEmulation(client, logger, "remote target");
+    const focusEmulated = await enableFocusEmulation(client, logger, "remote target");
+    await activateWithoutFocusEmulation(Page, config.noFocus, focusEmulated, logger);
 
     const activeConversationUrlMonitor = createConversationUrlMonitor({
       readUrl: async () => {
@@ -3207,6 +3217,12 @@ async function runRemoteBrowserMode(
         runtime: Runtime,
         input: Input,
         page: Page,
+        // Still activates before the send; the fallback line was logged when the tab was set up.
+        activateBeforeTrustedInput: shouldActivateBeforeTrustedInput(
+          config.noFocus,
+          focusEmulated,
+          () => undefined,
+        ),
         logger,
         timeoutMs: config.timeoutMs,
         inputTimeoutMs: config.inputTimeoutMs ?? undefined,
@@ -3787,6 +3803,9 @@ async function runRemoteBrowserMode(
 
     preserveBrowserOnError = shouldPreserveBrowserOnError(normalizedError, config.headless);
     if (!socketClosed) {
+      // The run's tab is kept after a failed run, so the user can finish the check there.
+      if (isCloudflareChallengeError(normalizedError) && config.noFocus && !config.headless)
+        await bringChromeForwardForUser(client?.Page, logger, "the Cloudflare check");
       logger(`Failed to complete ChatGPT run: ${normalizedError.message}`);
       if ((config.debug || process.env.CHATGPT_DEVTOOLS_TRACE === "1") && normalizedError.stack) {
         logger(normalizedError.stack);
@@ -3848,7 +3867,10 @@ async function runRemoteBrowserMode(
                 (target) => target.type === "page" && target.targetId !== remoteTargetId,
               )
             ) {
-              const replacement = await client.Target.createTarget({ url: "about:blank" });
+              const replacement = await client.Target.createTarget({
+                url: "about:blank",
+                ...(config.noFocus ? { background: true } : {}),
+              });
               if (!replacement.targetId) preserveTarget = true;
             }
           } catch {
