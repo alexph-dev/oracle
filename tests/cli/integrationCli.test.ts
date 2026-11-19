@@ -104,13 +104,15 @@ function waitForChildOutput(child: CliChild, timeoutMs: number): Promise<void> {
 
 describe("oracle CLI integration", () => {
   test.each([
+    { args: [], error: false, model: "gemini-4-neon" },
+    { args: ["--model", "gpt-6-pro"], error: true, model: "gemini-4-neon" },
     { args: [], error: false },
     { args: ["--model", "gemini-4-argon"], error: false },
     { args: ["--model", "gpt-6-pro"], error: true },
     { args: ["--model", "gemini-3.5-flash"], error: true },
   ])(
     "preserves Gemini follow-up model despite the configured ChatGPT default ($args)",
-    async ({ args, error }) => {
+    async ({ args, error, model = "gemini-4-argon" }) => {
       const home = await mkdtemp(path.join(os.tmpdir(), "oracle-gemini-followup-"));
       try {
         const parent = path.join(home, "sessions", "argon-parent");
@@ -125,7 +127,7 @@ describe("oracle CLI integration", () => {
             id: "argon-parent",
             mode: "browser",
             status: "completed",
-            model: "gemini-4-argon",
+            model,
             createdAt: "2026-10-14T00:00:00Z",
             options: {},
             browser: {
@@ -134,7 +136,10 @@ describe("oracle CLI integration", () => {
                 hideWindow: true,
                 manualLoginProfileDir: path.join(home, "profile"),
               },
-              runtime: { geminiChatMetadata: ["c_conversation", "r_reply", "rc_candidate"] },
+              runtime:
+                model === "gemini-4-neon"
+                  ? { conversationId: "abc123", tabUrl: "https://gemini.google.com/app/abc123" }
+                  : { geminiChatMetadata: ["c_conversation", "r_reply", "rc_candidate"] },
             },
           }),
         );
@@ -146,8 +151,11 @@ describe("oracle CLI integration", () => {
           },
         );
         expect(result.code, result.stderr).toBe(error ? 1 : 0);
-        if (error) expect(result.stderr).toContain("This Gemini conversation uses gemini-4-argon");
-        else expect(result.stdout).toContain("target=Gemini 4 Argon; requested=gemini-4-argon");
+        if (error) expect(result.stderr).toContain(`This Gemini conversation uses ${model}`);
+        else
+          expect(result.stdout).toContain(
+            `target=Gemini 4 ${model === "gemini-4-neon" ? "Neon" : "Argon"}; requested=${model}`,
+          );
       } finally {
         await rm(home, { recursive: true, force: true });
       }

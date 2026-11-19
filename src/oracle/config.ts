@@ -46,6 +46,17 @@ const countTokensAnthropic: TokenizerFn = (input: unknown): number => {
 const GPT_5_6_BASE_RATE_INPUT_LIMIT = 272_000;
 
 export const MODEL_CONFIGS: Record<KnownModelName, ModelConfig> = {
+  "gemini-4-neon": {
+    model: "gemini-4-neon",
+    provider: "google",
+    tokenizer: countTokensGpt5Pro as TokenizerFn,
+    // Conservative bundle budget for the subscription-backed web route.
+    inputLimit: 200_000,
+    pricing: null,
+    reasoning: null,
+    supportsBackground: false,
+    supportsSearch: true,
+  },
   "gemini-4-argon": {
     model: "gemini-4-argon",
     provider: "google",

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Gemini: select 4 Neon in the signed-in browser model picker for Oracle reviews and continue the saved conversation.
+
 ## 0.23.1 - 2026-11-15
 
 **Highlights:** Fail promptly on ChatGPT connection warnings and include Hono and Undici security updates.

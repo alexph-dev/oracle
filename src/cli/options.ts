@@ -223,7 +223,8 @@ function isGeminiDeepThinkAlias(normalized: string): boolean {
 
 export function resolveApiModel(modelValue: string): ModelName {
   const normalized = normalizeModelOption(modelValue).toLowerCase();
-  if (normalized.replace(/[_\s]+/g, "-") === "gemini-4-argon") return "gemini-4-argon";
+  const geminiLabel = normalized.replace(/[_\s]+/g, "-");
+  if (geminiLabel === "gemini-4-argon" || geminiLabel === "gemini-4-neon") return geminiLabel;
   if (normalized in MODEL_CONFIGS) {
     return normalized as ModelName;
   }
@@ -335,7 +336,8 @@ export function isGpt56BrowserLabel(modelValue: string): boolean {
 
 export function inferModelFromLabel(modelValue: string): ModelName {
   const normalized = normalizeModelOption(modelValue).toLowerCase();
-  if (normalized.replace(/[_\s]+/g, "-") === "gemini-4-argon") return "gemini-4-argon";
+  const geminiLabel = normalized.replace(/[_\s]+/g, "-");
+  if (geminiLabel === "gemini-4-argon" || geminiLabel === "gemini-4-neon") return geminiLabel;
   if (!normalized) {
     return DEFAULT_MODEL;
   }

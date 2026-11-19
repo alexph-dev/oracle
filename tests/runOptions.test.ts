@@ -309,18 +309,21 @@ describe("resolveRunOptionsFromConfig", () => {
     expect(runOptions.effectiveModelId).toBe("gemini-3.1-pro-preview");
   });
 
-  it.each(["gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.1-pro", "gemini-4-argon"])(
-    "accepts browser engine explicitly set for %s",
-    (model) => {
-      const { resolvedEngine, runOptions } = resolveRunOptionsFromConfig({
-        prompt: basePrompt,
-        model,
-        engine: "browser",
-      });
-      expect(resolvedEngine).toBe("browser");
-      expect(runOptions.model).toBe(model);
-    },
-  );
+  it.each([
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.1-pro",
+    "gemini-4-argon",
+    "gemini-4-neon",
+  ])("accepts browser engine explicitly set for %s", (model) => {
+    const { resolvedEngine, runOptions } = resolveRunOptionsFromConfig({
+      prompt: basePrompt,
+      model,
+      engine: "browser",
+    });
+    expect(resolvedEngine).toBe("browser");
+    expect(runOptions.model).toBe(model);
+  });
 
   it("uses the API model id for current Gemini API models", () => {
     const flash = resolveRunOptionsFromConfig({

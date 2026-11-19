@@ -28,6 +28,9 @@ export async function resolveBrowserExecutor(
     const { createRemoteBrowserExecutor } = await import("../remote/client.js");
     return createRemoteBrowserExecutor({ ...remote, runOptions: options });
   }
+  if (options.model === "gemini-4-neon") {
+    return (await import("../gemini-web/neonBrowser.js")).runNeonBrowser;
+  }
   if (provider === "gemini") {
     const { createGeminiWebExecutor } = await import("../gemini-web/index.js");
     return createGeminiWebExecutor({

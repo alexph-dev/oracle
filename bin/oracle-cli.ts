@@ -2091,6 +2091,9 @@ async function runRootCommand(options: CliOptions): Promise<void> {
   }
   const resolvedModel: ModelName =
     normalizedMultiModels[0] ?? (isGemini ? resolveApiModel(cliModelArg) : resolvedModelCandidate);
+  if (engine === "api" && [resolvedModel, ...normalizedMultiModels].includes("gemini-4-neon")) {
+    throw new Error("Use --engine browser for the subscription-backed Neon reviewer.");
+  }
   // A user-config apiModel override (known models only) wins over Gemini alias
   // remapping and the bundled apiModel, so it becomes the on-wire request id.
   const apiModelOverrides = engine === "api" ? userConfig.modelOverrides : undefined;
@@ -2230,7 +2233,7 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     browserFollowup = await resolveBrowserFollowupReference(options.followup, sessionStore);
     if (browserFollowup) {
       engine = "browser";
-      const geminiFollowup = browserFollowup.browserConfig.geminiChatMetadata != null;
+      const geminiFollowup = browserFollowup.model.startsWith("gemini-");
       if (geminiFollowup) hasModelPreference = !optionUsesDefault("model");
       resolvedOptions.model = hasModelPreference
         ? inferModelFromLabel(cliModelArg)

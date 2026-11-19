@@ -48,6 +48,29 @@ describe("browser follow-up resolution", () => {
     });
   });
 
+  test("continues the Neon conversation in its saved browser profile", async () => {
+    const tabUrl = "https://gemini.google.com/app/abc123";
+    const session = {
+      ...geminiSession,
+      model: "gemini-4-neon",
+      browser: {
+        config: geminiSession.browser?.config,
+        runtime: { tabUrl, conversationId: "abc123" },
+      },
+    };
+    const result = await resolveBrowserFollowupReference("session-1", {
+      readSession: async () => session,
+    });
+    expect(result).toMatchObject({
+      model: "gemini-4-neon",
+      resumeConversationUrl: tabUrl,
+      browserConfig: {
+        manualLoginProfileDir: "/tmp/gemini-profile",
+        resumeConversationUrl: tabUrl,
+      },
+    });
+  });
+
   test.each(
     [
       undefined,

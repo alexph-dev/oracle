@@ -87,6 +87,24 @@ export async function resolveBrowserFollowupReference(
     if (!parentBrowserConfig) {
       throw new Error(`Session ${trimmed} is missing its stored browser configuration.`);
     }
+    if (storedModel === "gemini-4-neon") {
+      const resumeConversationUrl = runtime?.tabUrl;
+      if (
+        !resumeConversationUrl ||
+        !/^https:\/\/gemini\.google\.com\/app\/[a-f0-9]+$/.test(resumeConversationUrl)
+      ) {
+        throw new Error("The Neon session has no saved Gemini conversation URL.");
+      }
+      if (runtime?.conversationId !== resumeConversationUrl.split("/").at(-1)) {
+        throw new Error("The saved Neon conversation ID does not match its URL.");
+      }
+      return {
+        sessionId: metadata.id,
+        model: storedModel,
+        resumeConversationUrl,
+        browserConfig: { ...parentBrowserConfig, browserTabRef: null, resumeConversationUrl },
+      };
+    }
     if (!isGeminiWebModelId(storedModel)) {
       throw new Error(`Session ${trimmed} is missing a supported saved Gemini model.`);
     }
