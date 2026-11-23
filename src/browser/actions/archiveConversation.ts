@@ -84,7 +84,12 @@ export async function ensureChatGptConversationUnarchived(
         "Unable to unarchive the saved ChatGPT conversation (conversation-url-mismatch).",
       );
     }
-    if (menuStatus !== "unarchived") return;
+    if (menuStatus === "not-archived") return;
+    if (menuStatus !== "unarchived") {
+      throw new Error(
+        "Unable to unarchive the saved ChatGPT conversation (archive-state-unknown).",
+      );
+    }
     let confirmed = false;
     for (let attempt = 0; attempt < 6 && !confirmed; attempt += 1) {
       await sleep(800);
@@ -199,6 +204,26 @@ function buildUnarchiveLabelPredicate(
       ))`;
 }
 
+// A menu belongs to a trigger only through agreeing aria-controls / aria-labelledby links.
+// Any explicit link that points elsewhere rejects the menu. A menu without links is accepted
+// only for a legacy header: trigger expanded and the menu inside the trigger's own header.
+function buildOwnedMenusSource(visibleHelper: string): string {
+  return `const ownedMenus = (button) => {
+      if (button.getAttribute('aria-expanded') === 'false') return [];
+      const controls = button.getAttribute('aria-controls');
+      const header = button.closest('header,[role="banner"]');
+      return Array.from(document.querySelectorAll('[role="menu"]'))
+        .filter(${visibleHelper})
+        .filter((menu) => {
+          const labelledBy = menu.getAttribute('aria-labelledby');
+          if (controls && menu.id !== controls) return false;
+          if (labelledBy && !(button.id && labelledBy.split(/\\s+/).includes(button.id))) return false;
+          if (controls || labelledBy) return true;
+          return button.getAttribute('aria-expanded') === 'true' && Boolean(header) && header.contains(menu);
+        });
+    };`;
+}
+
 function buildMenuUnarchiveExpression(expectedConversationId: string): string {
   const expected = JSON.stringify(expectedConversationId);
   const unarchiveLabelPredicate = buildUnarchiveLabelPredicate("text", "false");
@@ -225,25 +250,38 @@ function buildMenuUnarchiveExpression(expectedConversationId: string): string {
       element.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
       element.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
     };
+    ${buildOwnedMenusSource("visible")}
     const menuButton = Array.from(document.querySelectorAll('button[aria-haspopup="menu"]'))
       .filter(visible)
       .map((element) => ({ element, text: label(element), rect: element.getBoundingClientRect() }))
       .filter(({ text, rect }) =>
-        (text === 'more' || text.includes('conversation options') || text === 'その他' || text.includes('会話オプション') || text.includes('więcej')) &&
+        (text === 'chat actions' || text === 'more' || text.includes('conversation options') || text === 'その他' || text.includes('会話オプション') || text.includes('więcej')) &&
         rect.top < 180 && rect.right > window.innerWidth - 420)
-      .sort((a, b) => b.rect.right - a.rect.right)[0]?.element;
+      .sort((a, b) => Number(b.text === 'chat actions') - Number(a.text === 'chat actions') || b.rect.right - a.rect.right)[0]?.element;
     if (!menuButton) return { status: 'menu-missing' };
+    const ownedItems = () => ownedMenus(menuButton)
+      .flatMap((menu) => Array.from(menu.querySelectorAll('[role="menuitem"]')))
+      .filter(visible);
     press(menuButton);
-    await sleep(400);
-    const items = Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"]')).filter(visible);
-    const unarchive = items.find((element) => isUnarchiveLabel(label(element)));
-    if (!unarchive) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const deadline = Date.now() + 3000;
+    let items = ownedItems();
+    while (items.length === 0 && Date.now() < deadline) {
       await sleep(150);
-      return { status: 'not-archived' };
+      items = ownedItems();
     }
-    press(unarchive);
-    return { status: 'unarchived' };
+    const unarchive = items.find((element) => isUnarchiveLabel(label(element)));
+    if (unarchive) {
+      press(unarchive);
+      return { status: 'unarchived' };
+    }
+    // Not archived is only reported after the owned menu showed an Archive control.
+    const archiveControlObserved = items.some((element) => {
+      const text = label(element);
+      return text.includes('archive') || text.includes('archiwizuj') || text.includes('アーカイブ');
+    });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await sleep(150);
+    return { status: archiveControlObserved ? 'not-archived' : 'menu-missing' };
   })()`;
 }
 
@@ -262,6 +300,12 @@ export function buildUnarchiveConversationExpressionsForTest(
     inspect: buildInspectConversationExpression(expectedConversationId),
     click: buildClickUnarchiveExpression(expectedConversationId),
   };
+}
+
+export function buildMenuUnarchiveExpressionForTest(
+  expectedConversationId = "conversation-id",
+): string {
+  return buildMenuUnarchiveExpression(expectedConversationId);
 }
 
 export interface BrowserArchiveDecision {
@@ -331,8 +375,21 @@ export async function archiveChatGptConversation(
     conversationUrl?: string | null;
   },
 ): Promise<BrowserArchiveResult> {
+  const expectedConversationId = conversationUrl
+    ? extractStableConversationIdFromUrl(conversationUrl)
+    : undefined;
+  if (!expectedConversationId) {
+    logger("[browser] ChatGPT archive skipped (conversation-url-unresolved).");
+    return {
+      mode,
+      attempted: true,
+      archived: false,
+      reason: "conversation-url-unresolved",
+      conversationUrl: conversationUrl ?? undefined,
+    };
+  }
   const evaluated = await Runtime.evaluate({
-    expression: buildArchiveConversationExpression(),
+    expression: buildArchiveConversationExpression(expectedConversationId),
     awaitPromise: true,
     returnByValue: true,
   });
@@ -360,12 +417,15 @@ export async function archiveChatGptConversation(
 }
 
 export function buildArchiveConversationExpressionForTest(): string {
-  return buildArchiveConversationExpression();
+  return buildArchiveConversationExpression("conversation-id");
 }
 
-function buildArchiveConversationExpression(): string {
+function buildArchiveConversationExpression(expectedConversationId: string): string {
+  const expected = JSON.stringify(expectedConversationId);
   return `(() => {
+    const expectedId = ${expected};
     const conversationUrl = typeof location === 'object' ? location.href : null;
+    const currentConversationId = () => location.pathname.match(/\\/c\\/([a-zA-Z0-9-]+)(?=[/?#]|$)/)?.[1] ?? null;
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const normalize = (value) =>
       String(value ?? '')
@@ -422,6 +482,7 @@ function buildArchiveConversationExpression(): string {
       const labelled = buttons
         .map((element) => ({ element, label: labelFor(element), rect: element.getBoundingClientRect() }))
         .filter(({ label }) =>
+          label === 'chat actions' ||
           label.includes('more') ||
           label.includes('conversation options') ||
           label.includes('open menu') ||
@@ -430,18 +491,35 @@ function buildArchiveConversationExpression(): string {
           label === 'その他' ||
           label.includes('会話オプション')
         );
+      // Only the conversation header menu is acceptable: a sidebar row menu would archive another chat.
       const headerCandidates = labelled
         .filter(({ rect }) => rect.top < 180 && rect.right > window.innerWidth - 420)
-        .sort((a, b) => b.rect.right - a.rect.right);
-      return (headerCandidates[0] ?? labelled[0])?.element ?? null;
+        .sort((a, b) => {
+          const aExact = a.label === 'chat actions' ? 1 : 0;
+          const bExact = b.label === 'chat actions' ? 1 : 0;
+          const aMenu = a.element.getAttribute('aria-haspopup') === 'menu' ? 1 : 0;
+          const bMenu = b.element.getAttribute('aria-haspopup') === 'menu' ? 1 : 0;
+          return bExact - aExact || bMenu - aMenu || b.rect.right - a.rect.right;
+        });
+      return headerCandidates[0]?.element ?? null;
     };
+	    ${buildOwnedMenusSource("isVisible")}
+	    let openedMenuButton = null;
 	    const visibleMenuCandidates = () => {
-	      const menuRoots = Array.from(document.querySelectorAll('[role="menu"]'))
-	        .filter((element) => element instanceof HTMLElement && isVisible(element));
-	      const roots = menuRoots.length > 0 ? menuRoots : [document];
-	      return roots.flatMap((root) =>
-	        Array.from(root.querySelectorAll('[role="menuitem"],[role="option"],button,div[tabindex],a')),
+	      // Only menus opened by the selected header button are searched.
+	      const menuRoots = openedMenuButton ? ownedMenus(openedMenuButton) : [];
+	      return menuRoots.flatMap((root) =>
+	        Array.from(root.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"],button,div[tabindex],a')),
 	      ).filter((element) => element instanceof HTMLElement && isVisible(element));
+	    };
+	    const waitForArchiveMenuItem = async () => {
+	      const deadline = Date.now() + 3000;
+	      while (Date.now() < deadline) {
+	        const item = findArchiveMenuItem();
+	        if (item) return item;
+	        await sleep(150);
+	      }
+	      return null;
 	    };
 	    const findArchiveMenuItem = () => {
 	      const candidates = visibleMenuCandidates();
@@ -521,6 +599,7 @@ function buildArchiveConversationExpression(): string {
 	    const verifyArchivedStateFromMenu = async () => {
 	      const menuButton = findConversationMenuButton();
 	      if (!menuButton) return false;
+	      openedMenuButton = menuButton;
 	      click(menuButton);
 	      await sleep(300);
 	      const archived = hasUnarchiveMenuItem();
@@ -528,16 +607,23 @@ function buildArchiveConversationExpression(): string {
 	      return archived;
 	    };
 	    return (async () => {
+	      if (currentConversationId() !== expectedId) {
+	        return { status: 'skipped', reason: 'conversation-url-mismatch', conversationUrl };
+	      }
 	      const menuButton = findConversationMenuButton();
       if (!menuButton) {
         return { status: 'skipped', reason: 'conversation-menu-not-found', conversationUrl };
       }
+      openedMenuButton = menuButton;
       click(menuButton);
-      await sleep(350);
-      const archiveItem = findArchiveMenuItem();
+      const archiveItem = await waitForArchiveMenuItem();
       if (!archiveItem) {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         return { status: 'skipped', reason: 'archive-menu-item-not-found', conversationUrl };
+	      }
+	      if (currentConversationId() !== expectedId) {
+	        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+	        return { status: 'skipped', reason: 'conversation-url-mismatch', conversationUrl };
 	      }
 	      click(archiveItem);
 	      await sleep(350);
