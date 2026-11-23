@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Gemini: select 4 Neon in the signed-in browser model picker for Oracle reviews and continue the saved conversation.
+- Refresh compatible cookie, rendering, OpenAI, Chrome protocol, lint, and test dependencies while retaining the Gemini API version and Node 24 runtime floor.
 
 ## 0.23.1 - 2026-11-15
 
