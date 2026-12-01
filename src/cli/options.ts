@@ -338,6 +338,12 @@ export function inferModelFromLabel(modelValue: string): ModelName {
   const normalized = normalizeModelOption(modelValue).toLowerCase();
   const geminiLabel = normalized.replace(/[_\s]+/g, "-");
   if (geminiLabel === "gemini-4-argon" || geminiLabel === "gemini-4-neon") return geminiLabel;
+  // Other Gemini 4 names have no verified route; never answer them with Gemini 3.1 Pro.
+  if (geminiLabel.startsWith("gemini-4")) {
+    throw new InvalidArgumentError(
+      `${modelValue} has no verified Oracle browser route. Use gemini-4-neon or gemini-4-argon.`,
+    );
+  }
   if (!normalized) {
     return DEFAULT_MODEL;
   }
