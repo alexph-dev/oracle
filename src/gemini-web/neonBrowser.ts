@@ -8,21 +8,23 @@ import { openGeminiBrowserSession } from "./browserSessionManager.js";
 const conversation = /^https:\/\/gemini\.google\.com\/app\/[a-f0-9]+$/;
 const picker = 'button[data-test-id="bard-mode-menu-button"]';
 
-/** Gemini 4 models reached through the signed-in Gemini web picker, keyed by Oracle model. */
+/**
+ * Gemini 4 models reached through the signed-in Gemini web picker, keyed by Oracle model.
+ * Each has its own account lane (ORACLE_<NAME>_PROFILE / ORACLE_<NAME>_ACCOUNT): plans differ per account.
+ */
 const PICKER_MODELS = { "gemini-4-neon": "Neon", "gemini-4-carbon": "Carbon" } as const;
 type PickerModel = keyof typeof PICKER_MODELS;
 
 export async function runNeonBrowser(options: BrowserRunOptions): Promise<BrowserRunResult> {
   const started = Date.now();
   const model: PickerModel = options.model === "gemini-4-carbon" ? "gemini-4-carbon" : "gemini-4-neon";
+  const lane = PICKER_MODELS[model].toUpperCase();
   const resume = options.config?.resumeConversationUrl;
   if (resume && !conversation.test(resume)) throw new Error("Invalid Gemini conversation URL.");
   const profile = options.config?.manualLoginProfileDir;
   if (
     !profile ||
-    (model === "gemini-4-neon" &&
-      process.env.ORACLE_NEON_PROFILE &&
-      profile !== process.env.ORACLE_NEON_PROFILE)
+    (process.env[`ORACLE_${lane}_PROFILE`] && profile !== process.env[`ORACLE_${lane}_PROFILE`])
   ) {
     throw new Error(`Select the dedicated ${PICKER_MODELS[model]} browser profile.`);
   }
@@ -87,7 +89,7 @@ async function runInProfile(
         `location.href === ${JSON.stringify(resume)} && document.querySelector('model-response') !== null`,
         "Could not reopen the saved Gemini conversation.",
       );
-    const expected = process.env.ORACLE_NEON_ACCOUNT;
+    const expected = process.env[`ORACLE_${name.toUpperCase()}_ACCOUNT`];
     if (expected) {
       const labels = await evaluate<string[]>(
         "Array.from(document.querySelectorAll('[aria-label]'), x => x.ariaLabel || '').filter(s => s.includes('@'))",
@@ -95,7 +97,7 @@ async function runInProfile(
       if (
         !labels.some((label) => label.toLowerCase().includes("(" + expected.toLowerCase() + ")"))
       ) {
-        throw new Error("Gemini is not signed in to the configured Neon account.");
+        throw new Error(`Gemini is not signed in to the configured ${name} account.`);
       }
     }
     await evaluate(button + ".click()");
