@@ -16,6 +16,7 @@ export type KnownModelName =
   | "gpt-5.2-instant"
   | "gpt-5.2-pro"
   | "gemini-4-neon"
+  | "gemini-4-carbon"
   | "gemini-4-argon"
   | "gemini-3.1-flash-lite"
   | "gemini-3.1-pro"

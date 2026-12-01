@@ -2,6 +2,7 @@ import type { ModelName } from "./types.js";
 
 const MODEL_ID_MAP: Record<ModelName, string> = {
   "gemini-4-neon": "gemini-4-neon",
+  "gemini-4-carbon": "gemini-4-carbon",
   "gemini-4-argon": "gemini-4-argon",
   "gpt-6-astra": "gpt-6-astra",
   "gemini-3.1-flash-lite": "gemini-3.1-flash-lite",

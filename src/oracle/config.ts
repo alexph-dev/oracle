@@ -57,6 +57,17 @@ export const MODEL_CONFIGS: Record<KnownModelName, ModelConfig> = {
     supportsBackground: false,
     supportsSearch: true,
   },
+  "gemini-4-carbon": {
+    model: "gemini-4-carbon",
+    provider: "google",
+    tokenizer: countTokensGpt5Pro as TokenizerFn,
+    // Conservative bundle budget for the subscription-backed web route.
+    inputLimit: 200_000,
+    pricing: null,
+    reasoning: null,
+    supportsBackground: false,
+    supportsSearch: true,
+  },
   "gemini-4-argon": {
     model: "gemini-4-argon",
     provider: "google",

@@ -87,7 +87,7 @@ export async function resolveBrowserFollowupReference(
     if (!parentBrowserConfig) {
       throw new Error(`Session ${trimmed} is missing its stored browser configuration.`);
     }
-    if (storedModel === "gemini-4-neon") {
+    if (storedModel === "gemini-4-neon" || storedModel === "gemini-4-carbon") {
       const resumeConversationUrl = runtime?.tabUrl;
       if (
         !resumeConversationUrl ||

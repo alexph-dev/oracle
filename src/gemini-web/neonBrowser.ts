@@ -8,16 +8,23 @@ import { openGeminiBrowserSession } from "./browserSessionManager.js";
 const conversation = /^https:\/\/gemini\.google\.com\/app\/[a-f0-9]+$/;
 const picker = 'button[data-test-id="bard-mode-menu-button"]';
 
+/** Gemini 4 models reached through the signed-in Gemini web picker, keyed by Oracle model. */
+const PICKER_MODELS = { "gemini-4-neon": "Neon", "gemini-4-carbon": "Carbon" } as const;
+type PickerModel = keyof typeof PICKER_MODELS;
+
 export async function runNeonBrowser(options: BrowserRunOptions): Promise<BrowserRunResult> {
   const started = Date.now();
+  const model: PickerModel = options.model === "gemini-4-carbon" ? "gemini-4-carbon" : "gemini-4-neon";
   const resume = options.config?.resumeConversationUrl;
   if (resume && !conversation.test(resume)) throw new Error("Invalid Gemini conversation URL.");
   const profile = options.config?.manualLoginProfileDir;
   if (
     !profile ||
-    (process.env.ORACLE_NEON_PROFILE && profile !== process.env.ORACLE_NEON_PROFILE)
+    (model === "gemini-4-neon" &&
+      process.env.ORACLE_NEON_PROFILE &&
+      profile !== process.env.ORACLE_NEON_PROFILE)
   ) {
-    throw new Error("Select the dedicated Neon browser profile.");
+    throw new Error(`Select the dedicated ${PICKER_MODELS[model]} browser profile.`);
   }
   const lock = await acquireProfileRunLock(profile, {
     timeoutMs: options.config?.timeoutMs || 600_000,
@@ -25,7 +32,7 @@ export async function runNeonBrowser(options: BrowserRunOptions): Promise<Browse
     sessionId: options.sessionId,
   });
   try {
-    return await runInProfile(options, started, resume);
+    return await runInProfile(options, started, model, resume);
   } finally {
     await lock?.release();
   }
@@ -34,12 +41,14 @@ export async function runNeonBrowser(options: BrowserRunOptions): Promise<Browse
 async function runInProfile(
   options: BrowserRunOptions,
   started: number,
+  model: PickerModel,
   resume?: string | null,
 ): Promise<BrowserRunResult> {
+  const name = PICKER_MODELS[model];
   const session = await openGeminiBrowserSession({
     browserConfig: options.config,
     keepBrowserDefault: false,
-    purpose: "Gemini 4 Neon review",
+    purpose: `Gemini 4 ${name} review`,
     log: options.log,
   });
   const { Page, Runtime, Emulation, DOM } = session.client;
@@ -90,8 +99,8 @@ async function runInProfile(
       }
     }
     await evaluate(button + ".click()");
-    const row = `Array.from(document.querySelectorAll('[role=menuitemradio][data-mode-id]')).find(x => /\\b4\\s+Neon\\b/i.test(x.innerText) && x.getAttribute('aria-disabled') !== 'true' && !x.dataset.modeId.startsWith('upsell'))`;
-    await waitFor(`Boolean(${row})`, "Gemini 4 Neon is unavailable in the signed-in model picker.");
+    const row = `Array.from(document.querySelectorAll('[role=menuitemradio][data-mode-id]')).find(x => /\\b4\\s+${name}\\b/i.test(x.innerText) && x.getAttribute('aria-disabled') !== 'true' && !x.dataset.modeId.startsWith('upsell'))`;
+    await waitFor(`Boolean(${row})`, `Gemini 4 ${name} is unavailable in the signed-in model picker.`);
     const selected = `(${row})?.getAttribute('aria-checked') === 'true'`;
     const alreadySelected = await evaluate<boolean>(selected);
     if (!alreadySelected) {
@@ -102,11 +111,11 @@ async function runInProfile(
       );
       await evaluate(button + ".click()");
     }
-    await waitFor(selected, "Gemini did not confirm Neon as its selected model.");
+    await waitFor(selected, `Gemini did not confirm ${name} as its selected model.`);
     const label = await evaluate<string>(`(${row}).innerText.trim().split('\\n').at(-1)`);
     await evaluate(button + ".click()");
     const modelSelection = {
-      requestedModel: "gemini-4-neon",
+      requestedModel: model,
       resolvedLabel: label,
       status: alreadySelected ? "already-selected" : "switched",
       verified: true,
@@ -180,7 +189,7 @@ async function runInProfile(
     await options.runtimeHintCb?.(runtime, modelSelection);
     const answerText = await waitFor<string>(
       `(() => {
-      if (document.querySelector('user-query:last-of-type') && document.querySelector('.conversation-container:last-of-type dual-model-response')) throw new Error('Gemini offered two alternative responses and did not identify one Neon answer.');
+      if (document.querySelector('user-query:last-of-type') && document.querySelector('.conversation-container:last-of-type dual-model-response')) throw new Error('Gemini offered two alternative responses and did not identify one ${name} answer.');
       const turns = document.querySelectorAll('model-response');
       if (turns.length <= ${previous}) return '';
       const turn = turns[turns.length-1];

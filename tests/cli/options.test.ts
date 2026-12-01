@@ -305,7 +305,8 @@ describe("resolveApiModel", () => {
 describe("inferModelFromLabel", () => {
   test("rejects Gemini 4 names without a verified route instead of falling back", () => {
     expect(inferModelFromLabel("gemini-4-neon")).toBe("gemini-4-neon");
-    expect(() => inferModelFromLabel("gemini-4-carbon")).toThrow(/no verified Oracle browser route/);
+    expect(inferModelFromLabel("gemini-4-carbon")).toBe("gemini-4-carbon");
+    expect(() => inferModelFromLabel("gemini-4-hydrogen")).toThrow(/no verified Oracle browser route/);
   });
 
   test("returns canonical names when label already matches", () => {

@@ -315,6 +315,7 @@ describe("resolveRunOptionsFromConfig", () => {
     "gemini-3.1-pro",
     "gemini-4-argon",
     "gemini-4-neon",
+    "gemini-4-carbon",
   ])("accepts browser engine explicitly set for %s", (model) => {
     const { resolvedEngine, runOptions } = resolveRunOptionsFromConfig({
       prompt: basePrompt,

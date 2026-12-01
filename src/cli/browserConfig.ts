@@ -54,6 +54,7 @@ const BROWSER_MODEL_LABELS: [ModelName, string][] = [
   ["gpt-5.2", "GPT-5.2"], // Selects "Auto" in ChatGPT UI
   ["gpt-5.1", "GPT-5.2"], // Legacy alias → Auto
   ["gemini-4-neon", "Gemini 4 Neon"],
+  ["gemini-4-carbon", "Gemini 4 Carbon"],
   ["gemini-4-argon", "Gemini 4 Argon"],
   ["gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite"],
   ["gemini-3.5-flash", "Gemini 3.5 Flash"],
