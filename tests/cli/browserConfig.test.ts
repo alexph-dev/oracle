@@ -82,7 +82,7 @@ describe("buildBrowserConfig", () => {
     "maps GPT-6 alias %s to the GPT-6 picker target without a Pro default",
     async (model) => {
       const config = await buildBrowserConfig({ model });
-      expect(config.desiredModel).toBe("GPT-6");
+      expect(config.desiredModel).toBe(model === "latest" ? "GPT-6.2 Astra" : "GPT-6");
       expect(config.thinkingTime).toBeUndefined();
     },
   );
@@ -171,6 +171,19 @@ describe("buildBrowserConfig", () => {
     });
     expect(config.modelStrategy).toBe("current");
     expect(config.thinkingTime).toBeUndefined();
+  });
+
+  test("strict selection keeps Pro defaults and rejects retired model targets", async () => {
+    await expect(
+      buildBrowserConfig({ model: "gpt-6-pro", browserModelStrategy: "strict" }),
+    ).resolves.toMatchObject({
+      modelStrategy: "strict",
+      desiredModel: "GPT-6",
+      thinkingTime: "pro",
+    });
+    await expect(
+      buildBrowserConfig({ model: "gpt-5.2", browserModelStrategy: "strict" }),
+    ).rejects.toThrow(/retired/);
   });
 
   test("maps --copy-profile to copyProfileSource", async () => {
@@ -607,6 +620,11 @@ describe("buildBrowserConfig", () => {
 });
 
 describe("resolveBrowserModelLabel", () => {
+  test("resolves latest to the current model's exact public label", () => {
+    expect(resolveBrowserModelLabel("latest", "gpt-6.2-astra")).toBe("GPT-6.2 Astra");
+    expect(resolveBrowserModelLabel(" Latest ", "gpt-6.2-astra")).toBe("GPT-6.2 Astra");
+  });
+
   test("returns canonical ChatGPT label when CLI value matches API model", () => {
     expect(resolveBrowserModelLabel("gpt-5.5-pro", "gpt-5.5-pro")).toBe("GPT-5.5");
     expect(resolveBrowserModelLabel("gpt-5.5-instant", "gpt-5.5-instant")).toBe("GPT-5.5 Instant");
@@ -675,7 +693,7 @@ describe("GPT-6 aliases", () => {
   test("normalizes the aliases for the browser and keeps gpt-6-pro as the browser-only alias", () => {
     expect(normalizeChatGptModelForBrowser("gpt-6")).toBe("gpt-6-astra");
     expect(normalizeChatGptModelForBrowser("gpt-6-astra")).toBe("gpt-6-astra");
-    expect(normalizeChatGptModelForBrowser("latest" as never)).toBe("gpt-6-astra");
+    expect(normalizeChatGptModelForBrowser("latest" as never)).toBe("gpt-6.2-astra");
     expect(normalizeChatGptModelForBrowser("gpt-6-pro" as never)).toBe("gpt-6-pro");
     expect(mapModelToBrowserLabel("gpt-6-astra")).toBe("GPT-6");
     expect(mapModelToBrowserLabel("gpt-6-pro" as never)).toBe("GPT-6");

@@ -3,7 +3,31 @@
 ## Unreleased
 
 - Gemini: select 4 Neon in the signed-in browser model picker for Oracle reviews and continue the saved conversation.
+
+## 0.25.0 - 2026-12-05
+
+**Highlights:** Review with current OpenAI, Claude 5, and Gemini models, and verify browser model families and Max effort precisely.
+
+- Models: default to GPT-6.2 Astra, Claude Opus 5.5, and Gemini 4 Carbon; add current public GPT, Claude 5, and Gemini catalogs with pricing, budgets, effort validation, compatibility aliases, and retirement guidance.
+- Browser: match current ChatGPT Work model families and versions exactly, resolve `latest` to the current model, verify Max and Pro effort suffixes independently, and reject unverified new Gemini web routes instead of substituting a model.
+
+- Browser: recognize the open chat's header “Chat actions” menu for archiving and avoid falling back to composer or sidebar controls. Thanks @larsmartens (#639).
+- Browser: add opt-in `--browser-model-strategy strict` to reject missing model-label evidence before submission, including read-only verification on follow-ups. Thanks @postoso (#501).
+- Docs: explain attachment focus recovery, duplicate-session checks, browser response deadlines, and persistent-profile challenge recovery. Thanks @zianai and @hoyanhan (#498, #542).
+
+[npm](https://www.npmjs.com/package/@steipete/oracle/v/0.25.0) · [Registry tarball](https://registry.npmjs.org/@steipete/oracle/-/oracle-0.25.0.tgz) · [Integrity metadata](https://registry.npmjs.org/@steipete%2foracle/0.25.0) · [CI proof](https://github.com/steipete/oracle/actions/runs/47599033839)
+
+## 0.24.0 - 2026-12-05
+
+**Highlights:** Support current Pro and effort sliders, preserve browser model selection, and include remote authentication and dependency security fixes.
+
+- Browser: recognize four-tier Pro and six-tier effort sliders, preserve the selected model family, roll back unavailable-tier probes, and stop retries when rollback cannot leave Pro; recognize composer triggers in plain forms across locales. Thanks @rszrszrsz.
+- Browser: keep search statuses naming Cloudflare nonfatal while preserving explicit authentication/challenge warnings. Thanks @OmerFarukOruc (#634).
+- Remote: compare bearer tokens in constant time across health, run submission, and artifact transfer. Thanks @ofri-peretz (#633).
+- Dependencies: refresh compatible provider, browser, and development packages, including cross-spawn and WebSocket security fixes; retain GenAI 2.x, Undici 7, Node 24, and the two-day release cooldown.
 - Refresh compatible cookie, rendering, OpenAI, Chrome protocol, lint, and test dependencies while retaining the Gemini API version and Node 24 runtime floor.
+
+[npm](https://www.npmjs.com/package/@steipete/oracle/v/0.24.0) · [Registry tarball](https://registry.npmjs.org/@steipete/oracle/-/oracle-0.24.0.tgz) · [Integrity metadata](https://registry.npmjs.org/@steipete%2foracle/0.24.0) · [CI proof](https://github.com/steipete/oracle/actions/runs/47446401294)
 
 ## 0.23.1 - 2026-11-15
 

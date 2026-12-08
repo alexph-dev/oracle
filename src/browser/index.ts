@@ -1538,6 +1538,7 @@ async function runBrowserModeInternal(
           () =>
             ensureModelSelection(Runtime, config.desiredModel as string, logger, modelStrategy, {
               implicitDefault: config.modelIsImplicitDefault,
+              observeOnly: isResumingConversation,
             }),
           {
             retries: 2,
@@ -1569,7 +1570,8 @@ async function runBrowserModeInternal(
     }
     const deepResearch = config.researchMode === "deep";
     if (shouldApplyThinkingTimeSelection(config)) {
-      const thinkingTargetModel = modelStrategy === "select" ? config.desiredModel : null;
+      const thinkingTargetModel =
+        modelStrategy === "select" || modelStrategy === "strict" ? config.desiredModel : null;
       thinkingSelectionEvidence = await raceWithDisconnect(
         withRetries(
           () => ensureThinkingTime(Runtime, config.thinkingTime, logger, thinkingTargetModel),
@@ -3114,6 +3116,7 @@ async function runRemoteBrowserMode(
         () =>
           ensureModelSelection(Runtime, config.desiredModel as string, logger, modelStrategy, {
             implicitDefault: config.modelIsImplicitDefault,
+            observeOnly: Boolean(config.resumeConversationUrl),
           }),
         {
           retries: 2,
@@ -3140,7 +3143,8 @@ async function runRemoteBrowserMode(
     }
     const deepResearch = config.researchMode === "deep";
     if (shouldApplyThinkingTimeSelection(config)) {
-      const thinkingTargetModel = modelStrategy === "select" ? config.desiredModel : null;
+      const thinkingTargetModel =
+        modelStrategy === "select" || modelStrategy === "strict" ? config.desiredModel : null;
       thinkingSelectionEvidence = await withRetries(
         () => ensureThinkingTime(Runtime, config.thinkingTime, logger, thinkingTargetModel),
         {

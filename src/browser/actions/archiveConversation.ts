@@ -484,6 +484,7 @@ function buildArchiveConversationExpression(expectedConversationId: string): str
         .filter(({ label }) =>
           label === 'chat actions' ||
           label.includes('more') ||
+          label.includes('chat actions') ||
           label.includes('conversation options') ||
           label.includes('open menu') ||
           label.includes('więcej') ||

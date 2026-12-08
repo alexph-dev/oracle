@@ -16,6 +16,7 @@ import type {
 } from "../browser/types.js";
 import type { CookieParam } from "../browser/types.js";
 import { getOracleHomeDir } from "../oracleHome.js";
+import { MODEL_CONFIGS } from "../oracle/config.js";
 
 const DEFAULT_BROWSER_TIMEOUT_MS = 1_200_000;
 const DEFAULT_BROWSER_INPUT_TIMEOUT_MS = 60_000;
@@ -33,6 +34,11 @@ const CURRENT_CHATGPT_PRO_ALIASES = new Set([
 // Ordered array: most specific models first to ensure correct selection.
 // The browser label is passed to the model picker which fuzzy-matches against ChatGPT's UI.
 const BROWSER_MODEL_LABELS: [ModelName, string][] = [
+  ["gpt-6.2-astra", "GPT-6.2 Astra"],
+  ["gpt-6.2-sol", "GPT-6.2 Sol"],
+  ["gpt-6.1-sol", "GPT-6.1 Sol"],
+  ["gpt-6.1-terra", "GPT-6.1 Terra"],
+  ["gpt-6-luna", "GPT-6 Luna"],
   // Most specific first (e.g., "gpt-5.2-thinking" before "gpt-5.2")
   // GPT-6 (Astra) is a model radio; GPT-6 Pro selects that radio with Pro power.
   // The picker also recognizes the legacy Latest labels for older layouts.
@@ -117,6 +123,7 @@ export interface BrowserFlagOptions {
 
 export function normalizeChatGptModelForBrowser(model: ModelName): ModelName {
   const normalized = model.toLowerCase() as ModelName;
+  if (normalized === "latest") return "gpt-6.2-astra";
   // Browser-only alias: gpt-6-pro keeps its name so the Pro tier default survives (label "GPT-6").
   if (isGpt6ProAlias(normalized)) {
     return "gpt-6-pro" as ModelName;
@@ -186,7 +193,7 @@ export function resolveDefaultBrowserThinkingTime({
   modelStrategy?: BrowserModelStrategy;
 }): ThinkingTimeLevel | undefined {
   const strategy = normalizeBrowserModelStrategy(modelStrategy) ?? DEFAULT_MODEL_STRATEGY;
-  if (strategy !== "select") return undefined;
+  if (strategy !== "select" && strategy !== "strict") return undefined;
   const normalizedModel = normalizeChatGptModelForBrowser(model as ModelName);
   return isCurrentChatGptProAlias(requestedModel ?? model) ||
     isGpt6ProAlias(requestedModel ?? model) ||
@@ -383,7 +390,7 @@ export async function buildBrowserConfig(
 }
 
 function assertBrowserModelAvailable(model: ModelName, modelStrategy: BrowserModelStrategy): void {
-  if (modelStrategy !== "select") return;
+  if (modelStrategy !== "select" && modelStrategy !== "strict") return;
   const normalized = normalizeChatGptModelForBrowser(model);
   if (
     normalized !== "gpt-5.2" &&
@@ -471,6 +478,9 @@ export function mapModelToBrowserLabel(model: ModelName): string {
       return label;
     }
   }
+  if (normalized.startsWith("gpt-") && Object.hasOwn(MODEL_CONFIGS, normalized)) {
+    throw new Error(`${normalized} has no verified ChatGPT browser label. Use --engine api.`);
+  }
   return DEFAULT_MODEL_TARGET;
 }
 
@@ -482,6 +492,7 @@ export function resolveBrowserModelLabel(input: string | undefined, model: Model
   const normalizedInput = trimmed.toLowerCase();
   if (
     normalizedInput === model.toLowerCase() ||
+    (normalizedInput === "latest" && model === "gpt-6.2-astra") ||
     (isGpt6Alias(normalizedInput) && (model === "gpt-6-astra" || model === "gpt-6-pro")) ||
     (isGpt6ProAlias(normalizedInput) && model === "gpt-6-pro")
   ) {

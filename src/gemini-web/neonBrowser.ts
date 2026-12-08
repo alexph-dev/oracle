@@ -17,7 +17,8 @@ type PickerModel = keyof typeof PICKER_MODELS;
 
 export async function runNeonBrowser(options: BrowserRunOptions): Promise<BrowserRunResult> {
   const started = Date.now();
-  const model: PickerModel = options.model === "gemini-4-carbon" ? "gemini-4-carbon" : "gemini-4-neon";
+  const model: PickerModel =
+    options.model === "gemini-4-carbon" ? "gemini-4-carbon" : "gemini-4-neon";
   const lane = PICKER_MODELS[model].toUpperCase();
   const resume = options.config?.resumeConversationUrl;
   if (resume && !conversation.test(resume)) throw new Error("Invalid Gemini conversation URL.");
@@ -102,7 +103,10 @@ async function runInProfile(
     }
     await evaluate(button + ".click()");
     const row = `Array.from(document.querySelectorAll('[role=menuitemradio][data-mode-id]')).find(x => /\\b4\\s+${name}\\b/i.test(x.innerText) && x.getAttribute('aria-disabled') !== 'true' && !x.dataset.modeId.startsWith('upsell'))`;
-    await waitFor(`Boolean(${row})`, `Gemini 4 ${name} is unavailable in the signed-in model picker.`);
+    await waitFor(
+      `Boolean(${row})`,
+      `Gemini 4 ${name} is unavailable in the signed-in model picker.`,
+    );
     const selected = `(${row})?.getAttribute('aria-checked') === 'true'`;
     const alreadySelected = await evaluate<boolean>(selected);
     if (!alreadySelected) {
