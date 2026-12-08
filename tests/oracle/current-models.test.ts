@@ -81,10 +81,14 @@ describe("current public model catalog", () => {
     });
     expect(MODEL_CONFIGS["gpt-6.2-astra"].inputLimit).toBe(272_000);
     expect(MODEL_CONFIGS["claude-haiku-5-5"].inputLimit).toBe(100_000);
+    // Gemini 4 shares one window; Neon, Carbon and Argon keep the local subscription-browser budget.
     expect(
-      MODEL_CONFIGS["gemini-4-carbon"].inputLimit +
-        MODEL_CONFIGS["gemini-4-carbon"].maxOutputTokens!,
+      MODEL_CONFIGS["gemini-4-hydrogen"].inputLimit +
+        MODEL_CONFIGS["gemini-4-hydrogen"].maxOutputTokens!,
     ).toBe(1_048_576);
+    for (const model of ["gemini-4-carbon", "gemini-4-neon", "gemini-4-argon"] as const) {
+      expect(MODEL_CONFIGS[model].inputLimit).toBe(200_000);
+    }
     expect(MODEL_CONFIGS["claude-4.1-opus"].lifecycle).toBe("retired");
     expect(MODEL_CONFIGS["gemini-4-argon"].retirementDate).toBe("2026-12-15");
   });

@@ -92,6 +92,8 @@ function geminiModel(model: ModelName, input: number, output: number): ModelConf
   };
 }
 
+const SUBSCRIPTION_BROWSER_INPUT_LIMIT = 200_000;
+
 // Google's published promotional rates end on January 1, 2027.
 const geminiFlashRate = Date.now() < Date.UTC(2027, 0, 1) ? 0.75 : 1.5;
 
@@ -108,11 +110,20 @@ export const MODEL_CONFIGS: Record<KnownModelName, ModelConfig> = {
   "claude-opus-5-5": claudeModel("claude-opus-5-5", 4, 20),
   "claude-sonnet-5-5": claudeModel("claude-sonnet-5-5", 2, 10),
   "claude-haiku-5-5": claudeModel("claude-haiku-5-5", 0.1, 0.5),
-  "gemini-4-carbon": geminiModel("gemini-4-carbon", 4, 20),
-  "gemini-4-neon": geminiModel("gemini-4-neon", 3, 15),
+  // Neon, Carbon and Argon also serve the subscription browser route, whose bundle budget
+  // stays at the conservative 200K Alex's local contract set (the API window is larger).
+  "gemini-4-carbon": {
+    ...geminiModel("gemini-4-carbon", 4, 20),
+    inputLimit: SUBSCRIPTION_BROWSER_INPUT_LIMIT,
+  },
+  "gemini-4-neon": {
+    ...geminiModel("gemini-4-neon", 3, 15),
+    inputLimit: SUBSCRIPTION_BROWSER_INPUT_LIMIT,
+  },
   "gemini-4-hydrogen": geminiModel("gemini-4-hydrogen", 1.5, 7.5),
   "gemini-4-argon": {
     ...geminiModel("gemini-4-argon", 4, 20),
+    inputLimit: SUBSCRIPTION_BROWSER_INPUT_LIMIT,
     lifecycle: "deprecated",
     retirementDate: "2026-12-15",
   },
