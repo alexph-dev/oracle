@@ -1538,7 +1538,8 @@ async function runBrowserModeInternal(
           () =>
             ensureModelSelection(Runtime, config.desiredModel as string, logger, modelStrategy, {
               implicitDefault: config.modelIsImplicitDefault,
-              observeOnly: isResumingConversation,
+              // Saved follow-ups keep selecting the verified model; only strict mode is read-only.
+              observeOnly: isResumingConversation && modelStrategy === "strict",
             }),
           {
             retries: 2,
@@ -3116,7 +3117,7 @@ async function runRemoteBrowserMode(
         () =>
           ensureModelSelection(Runtime, config.desiredModel as string, logger, modelStrategy, {
             implicitDefault: config.modelIsImplicitDefault,
-            observeOnly: Boolean(config.resumeConversationUrl),
+            observeOnly: Boolean(config.resumeConversationUrl) && modelStrategy === "strict",
           }),
         {
           retries: 2,

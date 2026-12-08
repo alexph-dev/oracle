@@ -251,12 +251,15 @@ function buildMenuUnarchiveExpression(expectedConversationId: string): string {
       element.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }));
     };
     ${buildOwnedMenusSource("visible")}
+    // ChatGPT's Chat layout puts the conversation actions in a header menu labelled with the chat title.
+    const chatTitle = String(document.title ?? '').replace(/\\s+/g, ' ').trim().toLowerCase();
     const menuButton = Array.from(document.querySelectorAll('button[aria-haspopup="menu"]'))
       .filter(visible)
       .map((element) => ({ element, text: label(element), rect: element.getBoundingClientRect() }))
       .filter(({ text, rect }) =>
-        (text === 'chat actions' || text === 'more' || text.includes('conversation options') || text === 'その他' || text.includes('会話オプション') || text.includes('więcej')) &&
-        rect.top < 180 && rect.right > window.innerWidth - 420)
+        ((text === 'chat actions' || text === 'more' || text.includes('conversation options') || text === 'その他' || text.includes('会話オプション') || text.includes('więcej')) &&
+        rect.top < 180 && rect.right > window.innerWidth - 420) ||
+        (Boolean(chatTitle) && text === chatTitle && rect.top < 60))
       .sort((a, b) => Number(b.text === 'chat actions') - Number(a.text === 'chat actions') || b.rect.right - a.rect.right)[0]?.element;
     if (!menuButton) return { status: 'menu-missing' };
     const ownedItems = () => ownedMenus(menuButton)
@@ -479,9 +482,12 @@ function buildArchiveConversationExpression(expectedConversationId: string): str
     const findConversationMenuButton = () => {
       const buttons = Array.from(document.querySelectorAll('button,[role="button"]'))
         .filter((element) => element instanceof HTMLElement && isVisible(element));
+      // ChatGPT's Chat layout puts the conversation actions in a header menu labelled with the chat title.
+      const chatTitle = normalize(document.title);
       const labelled = buttons
         .map((element) => ({ element, label: labelFor(element), rect: element.getBoundingClientRect() }))
         .filter(({ label }) =>
+          (chatTitle !== '' && label === chatTitle) ||
           label === 'chat actions' ||
           label.includes('more') ||
           label.includes('chat actions') ||
@@ -494,7 +500,9 @@ function buildArchiveConversationExpression(expectedConversationId: string): str
         );
       // Only the conversation header menu is acceptable: a sidebar row menu would archive another chat.
       const headerCandidates = labelled
-        .filter(({ rect }) => rect.top < 180 && rect.right > window.innerWidth - 420)
+        .filter(({ rect, label }) =>
+          (rect.top < 180 && rect.right > window.innerWidth - 420) ||
+          (chatTitle !== '' && label === chatTitle && rect.top < 60))
         .sort((a, b) => {
           const aExact = a.label === 'chat actions' ? 1 : 0;
           const bExact = b.label === 'chat actions' ? 1 : 0;
