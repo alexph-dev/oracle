@@ -17,11 +17,8 @@ import { cleanupStaleProfileState } from "./profileState.js";
 import { resolveBrowserNoFocus } from "./config.js";
 import { delay } from "./utils.js";
 import { isWsl, resolveWslChromeLaunchRoute } from "./wslHost.js";
-import { startLocalBrowserApproval } from "./localApproval.js";
 import { BrowserCancellation } from "./cancellation.js";
 import { acquireBrowserConnection } from "./browserConnection.js";
-
-export const DEFAULT_MANUAL_LOGIN_CHROME_PROFILE = "Default";
 
 export async function launchChrome(
   config: ResolvedBrowserConfig,
@@ -33,24 +30,12 @@ export async function launchChrome(
   const debugPort = (config.debugPort ?? parseDebugPortEnv()) || (await findEphemeralPort());
   const usingCopiedProfile = Boolean(config.copyProfileSource);
   const detachSharedChrome = shouldDetachSharedChrome(config);
-  if (
-    config.manualLogin &&
-    debugPort &&
-    (await isTcpEndpointReachable(connectHost ?? "127.0.0.1", debugPort))
-  ) {
-    throw new Error(
-      `Refusing to launch the canonical manual-login profile on occupied DevTools port ${debugPort}; reuse must verify the existing browser identity first.`,
-    );
-  }
   const nativeKeychainMarker = path.join(userDataDir, ".oracle-native-keychain-v1");
   const nativeManualLogin =
     config.manualLogin === true &&
     (await shouldUseNativeManualLoginKeychain(userDataDir, process.platform));
-  const launchedProfileDirectory = config.manualLogin
-    ? DEFAULT_MANUAL_LOGIN_CHROME_PROFILE
-    : usingCopiedProfile && config.chromeProfile
-      ? config.chromeProfile
-      : "Default";
+  const launchedProfileDirectory =
+    usingCopiedProfile && config.chromeProfile ? config.chromeProfile : "Default";
   await prepareChromeWindowStateForHiddenLaunch({
     config,
     userDataDir,
@@ -63,14 +48,11 @@ export async function launchChrome(
     config.hideWindow ?? false,
     resolveBrowserNoFocus(config),
   );
-  // Persistent and copied user-data dirs can contain multiple Chrome
-  // subprofiles. Pin the resolved one instead of inheriting Local State's
-  // last-used profile.
-  if (config.manualLogin || (usingCopiedProfile && config.chromeProfile)) {
-    chromeFlags.push(`--profile-directory=${launchedProfileDirectory}`);
-  }
   // New macOS manual-login profiles use the real Keychain. Keep the launcher's
   // mock Keychain for existing profiles until users choose a new profile path.
+  if (usingCopiedProfile && config.chromeProfile) {
+    chromeFlags.push(`--profile-directory=${config.chromeProfile}`);
+  }
   const launchOptions = resolveChromeLaunchOptions(
     chromeFlags,
     usingCopiedProfile,
@@ -113,22 +95,6 @@ export async function launchChrome(
   return Object.assign(launcher, { host: connectHost ?? "127.0.0.1" }) as LaunchedChrome & {
     host?: string;
   };
-}
-
-async function isTcpEndpointReachable(host: string, port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.createConnection({ host, port });
-    let settled = false;
-    const finish = (reachable: boolean) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      resolve(reachable);
-    };
-    socket.once("connect", () => finish(true));
-    socket.once("error", () => finish(false));
-    socket.setTimeout(500, () => finish(false));
-  });
 }
 
 export async function shouldUseNativeManualLoginKeychain(
@@ -214,7 +180,7 @@ function launchedChromeFromLauncher(launcher: Launcher): LaunchedChrome {
   };
 }
 
-export async function minimizeChromeWindow(
+export async function positionChromeWindowOffscreen(
   client: ChromeClient,
   userDataDir: string,
   logger: BrowserLogger,
@@ -228,29 +194,22 @@ export async function minimizeChromeWindow(
     const { windowId } = await client.Browser.getWindowForTarget();
     if (!(await readSavedChromeWindowState(userDataDir))) {
       const { bounds } = await client.Browser.getWindowBounds({ windowId });
-      // Hidden targets start minimized; neither that nor legacy off-screen
-      // placement is a visible position to restore.
-      if (bounds.windowState !== "minimized" && !isOracleOffscreenBounds(bounds)) {
-        await writeSavedChromeWindowState(userDataDir, bounds);
-        savedState = true;
-      }
+      await writeSavedChromeWindowState(userDataDir, bounds);
+      savedState = true;
     }
     await client.Browser.setWindowBounds({
       windowId,
-      bounds: { windowState: "minimized" },
+      bounds: { left: -32_000, top: -32_000, windowState: "normal" },
     });
   } catch (error) {
     if (savedState) {
       await rm(chromeWindowStatePath(userDataDir), { force: true }).catch(() => undefined);
     }
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Failed to minimize Chrome window: ${message}`, { cause: error });
+    logger(`Failed to position Chrome window off-screen: ${message}`);
+    return;
   }
-  logger("Chrome window minimized");
-}
-
-function isOracleOffscreenBounds(bounds: Protocol.Browser.Bounds): boolean {
-  return (bounds.left ?? 0) <= -30_000 && (bounds.top ?? 0) <= -30_000;
+  logger("Chrome window positioned off-screen");
 }
 
 export async function positionChromeWindowOnscreen(
@@ -543,17 +502,8 @@ export async function connectToChrome(
   port: number,
   logger: BrowserLogger,
   host?: string,
-  hideWindow = false,
 ): Promise<ChromeClient> {
-  const client =
-    hideWindow && process.platform === "darwin"
-      ? (
-          await connectWithNewTab(port, logger, "about:blank", host, {
-            hideWindow: true,
-            fallbackToDefault: false,
-          })
-        ).client
-      : await CDP({ port, host });
+  const client = await CDP({ port, host });
   logger("Connected to Chrome DevTools protocol");
   return client;
 }
@@ -811,14 +761,12 @@ async function connectToBrowserWebSocket(
       const remainingMs = Math.max(1, deadline - Date.now());
       let timeout: ReturnType<typeof setTimeout> | undefined;
       let expired = false;
-      let stopLocalApproval = () => {};
       try {
         const connecting = acquire().then(async (client) => {
           // Release this waiter; another request may still be awaiting the same approval.
           if (expired) await client.close().catch(() => undefined);
           return client;
         });
-        stopLocalApproval = startLocalBrowserApproval(browserWSEndpoint, logger);
         return await Promise.race([
           connecting,
           new Promise<never>((_, reject) => {
@@ -840,7 +788,6 @@ async function connectToBrowserWebSocket(
         }
         lastApprovalError = error;
       } finally {
-        stopLocalApproval();
         clearTimeout(timeout);
       }
       await delay(Math.min(500, Math.max(0, deadline - Date.now())));
@@ -878,7 +825,7 @@ async function openBackgroundPageTarget(
   host: string,
   port: number,
   url: string,
-  placement: { newWindow?: boolean; hideWindow?: boolean } = {},
+  placement: { newWindow?: boolean } = {},
 ): Promise<string> {
   const version = (await CDP.Version({ host, port })) as { webSocketDebuggerUrl?: string };
   if (!version.webSocketDebuggerUrl) {
@@ -894,17 +841,8 @@ async function openBackgroundPageTarget(
   try {
     const created = await browser.Target.createTarget({
       url,
-      ...(placement.hideWindow && process.platform === "darwin"
-        ? {
-            // Keep the rendered page selected in a minimized window without activation.
-            newWindow: true,
-            background: false,
-            focus: false,
-            windowState: "minimized" as const,
-            width: 1280,
-            height: 720,
-          }
-        : { background: true, ...(placement.newWindow ? { newWindow: true } : {}) }),
+      background: true,
+      ...(placement.newWindow ? { newWindow: true } : {}),
     });
     return created.targetId;
   } finally {
@@ -946,15 +884,12 @@ async function connectToNewTarget(
   port: number,
   url: string,
   logger: BrowserLogger,
-  messages: TargetConnectMessages & { background?: boolean; hideWindow?: boolean },
+  messages: TargetConnectMessages & { background?: boolean },
 ): Promise<{ client: ChromeClient; targetId: string } | null> {
   try {
-    const target =
-      messages.hideWindow && process.platform === "darwin"
-        ? { id: await openBackgroundPageTarget(host, port, url, { hideWindow: true }) }
-        : messages.background
-          ? await openBackgroundTargetOrForeground(host, port, url, logger)
-          : await CDP.New({ host, port, url });
+    const target = messages.background
+      ? await openBackgroundTargetOrForeground(host, port, url, logger)
+      : await CDP.New({ host, port, url });
     try {
       const client = await CDP({ host, port, target: target.id });
       if (messages.opened) {
@@ -1099,16 +1034,12 @@ export async function connectWithNewTab(
     fallbackToDefault?: boolean;
     retries?: number;
     retryDelayMs?: number;
-    hideWindow?: boolean;
     background?: boolean;
   },
 ): Promise<IsolatedTabConnection> {
   const effectiveHost = host ?? "127.0.0.1";
   const url = initialUrl ?? "about:blank";
-  const fallbackToDefault =
-    options?.hideWindow && process.platform === "darwin"
-      ? false
-      : (options?.fallbackToDefault ?? true);
+  const fallbackToDefault = options?.fallbackToDefault ?? true;
   const retries = Math.max(0, options?.retries ?? 0);
   const retryDelayMs = Math.max(0, options?.retryDelayMs ?? 250);
   const fallbackLabel = fallbackToDefault
@@ -1118,7 +1049,6 @@ export async function connectWithNewTab(
   let attempt = 0;
   while (attempt <= retries) {
     const targetConnection = await connectToNewTarget(effectiveHost, port, url, logger, {
-      hideWindow: options?.hideWindow,
       background: options?.background,
       opened: (targetId) => `Opened isolated browser tab (target=${targetId})`,
       openFailed: (message) => `Failed to open isolated browser tab (${message}); ${fallbackLabel}`,
@@ -1194,13 +1124,13 @@ export async function createChromePageTarget(
   port: number,
   logger: BrowserLogger,
   host?: string,
-  options?: { background?: boolean; hideWindow?: boolean },
+  options?: { background?: boolean },
 ): Promise<string | undefined> {
   const effectiveHost = host ?? "127.0.0.1";
   try {
     const created = (
-      options?.background || (options?.hideWindow && process.platform === "darwin")
-        ? { id: await openBackgroundPageTarget(effectiveHost, port, "about:blank", options) }
+      options?.background
+        ? { id: await openBackgroundPageTarget(effectiveHost, port, "about:blank") }
         : await CDP.New({
             host: effectiveHost,
             port,
@@ -1226,7 +1156,7 @@ export async function ensureChromePageTargetAfterClose(
   closingTargetId: string,
   logger: BrowserLogger,
   host?: string,
-  options?: { background?: boolean; hideWindow?: boolean },
+  options?: { background?: boolean },
 ): Promise<string | undefined> {
   const effectiveHost = host ?? "127.0.0.1";
   try {
@@ -1358,7 +1288,7 @@ function buildChromeFlags(
     flags.push(`--remote-debugging-address=${debugBindAddress}`);
   }
 
-  if (!headless && (noFocus || (hideWindow && process.platform === "darwin"))) {
+  if (noFocus && !headless) {
     // A startup window activates Chrome (macOS brings the app forward and can switch
     // Spaces). The run opens its own background window instead.
     flags.push("--no-startup-window");
@@ -1366,6 +1296,11 @@ function buildChromeFlags(
 
   if (headless) {
     flags.push("--headless=new");
+  } else if (hideWindow && process.platform === "darwin") {
+    // Cmd-H stops macOS Chrome from compositing the page, which can swallow
+    // trusted CDP clicks and retain the prompt as a draft. Keeping the window
+    // off-screen avoids desktop disruption while preserving normal rendering.
+    flags.push("--window-position=-32000,-32000");
   }
 
   // Opt-in only: container/CI Chromium often cannot use the sandbox. Callers must

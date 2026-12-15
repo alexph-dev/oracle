@@ -7,10 +7,9 @@ import {
   ensureChromePageTargetAfterClose,
   connectWithNewTab,
   launchChrome,
-  minimizeChromeWindow,
+  positionChromeWindowOffscreen,
   positionChromeWindowOnscreen,
   registerTerminationHooks,
-  DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
 } from "./chromeLifecycle.js";
 import { resolveBrowserConfig } from "./config.js";
 import {
@@ -33,7 +32,6 @@ import {
   shouldCleanupManualLoginProfileState,
   terminateRecordedChromeForProfile,
   writeChromePid,
-  writeChromeProfileIdentity,
   writeDevToolsActivePort,
   type ProfileRunLock,
 } from "./profileState.js";
@@ -234,7 +232,6 @@ export async function runBrowserProjectSources(
       fallbackToDefault: !strictTabIsolation && !(config.noFocus && !config.headless),
       retries: devtoolsRetries,
       retryDelayMs: 500,
-      hideWindow: config.hideWindow && !config.headless,
       background: config.noFocus,
     });
     client = connection.client;
@@ -264,19 +261,18 @@ export async function runBrowserProjectSources(
     }
     await Promise.all(domainEnablers);
     if (!config.headless && config.hideWindow) {
-      await minimizeChromeWindow(client, userDataDir, logger);
+      await positionChromeWindowOffscreen(client, userDataDir, logger);
     } else if (!config.headless) {
       await positionChromeWindowOnscreen(client, userDataDir, logger);
     }
-    // Hidden windows also need emulated focus, but must never activate on failure.
-    const focusEmulated =
-      config.noFocus || (config.hideWindow && !config.headless)
-        ? await enableFocusEmulation(client, logger, "Project Sources target")
-        : false;
-    const activateBeforeTrustedInput =
-      !config.hideWindow && config.noFocus
-        ? shouldActivateBeforeTrustedInput(true, focusEmulated, logger)
-        : false;
+    // A no-focus tab stays behind other apps, so its trusted clicks need focus emulation.
+    const activateBeforeTrustedInput = config.noFocus
+      ? shouldActivateBeforeTrustedInput(
+          true,
+          await enableFocusEmulation(client, logger, "Project Sources target"),
+          logger,
+        )
+      : false;
     removeDialogHandler = installJavaScriptDialogAutoDismissal(Page, logger);
     if (!manualLogin) {
       await Network.clearBrowserCookies();
@@ -302,8 +298,11 @@ export async function runBrowserProjectSources(
         keepBrowser: effectiveKeepBrowser,
         // Sign-in needs the user, so a no-focus run brings Chrome forward for it once.
         onLoginRequired:
-          config.noFocus && !config.headless && !config.hideWindow
+          config.noFocus && !config.headless
             ? async () => {
+                // As in the main sign-in wait, a hidden window has to come back on-screen too.
+                if (config.hideWindow && client)
+                  await positionChromeWindowOnscreen(client, userDataDir, logger);
                 await bringChromeForwardForUser(Page, logger, "sign-in");
               }
             : undefined,
@@ -366,7 +365,7 @@ export async function runBrowserProjectSources(
             isolatedTargetId,
             logger,
             chromeHost,
-            { background: config.noFocus, hideWindow: config.hideWindow && !config.headless },
+            { background: config.noFocus },
           ).catch(() => undefined),
         );
       if (safeToClose) {
@@ -575,7 +574,6 @@ async function acquireManualLoginChromeForProjectSources(
     const reusedChrome = await maybeReuseRunningChrome(userDataDir, logger, {
       waitForPortMs: config.reuseChromeWaitMs,
       chromePath: config.chromePath,
-      expectedProfileDirectory: DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
     });
     const chrome =
       reusedChrome ??
@@ -591,11 +589,6 @@ async function acquireManualLoginChromeForProjectSources(
       await writeDevToolsActivePort(userDataDir, chrome.port);
       if (!reusedChrome && chrome.pid) {
         await writeChromePid(userDataDir, chrome.pid);
-        await writeChromeProfileIdentity(
-          userDataDir,
-          chrome.pid,
-          DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
-        );
       }
     }
     return { chrome, reusedChrome };

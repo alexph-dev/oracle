@@ -43,10 +43,6 @@ function client(overrides: Record<string, unknown>) {
 
 function pageClient() {
   return client({
-    Browser: domain({
-      getWindowForTarget: vi.fn(async () => ({ windowId: 1 })),
-      getWindowBounds: vi.fn(async () => ({ bounds: { windowState: "minimized" } })),
-    }),
     Runtime: domain({
       // A fresh conversation: the baseline read of user message ids finds none.
       evaluate: vi.fn(async (params: { expression?: string }) => ({
@@ -230,14 +226,9 @@ describe("runBrowserMode no-focus wiring", () => {
     },
   );
 
-  test.each([
-    { noFocus: true, hideWindow: false },
-    { noFocus: false, hideWindow: false },
-    { noFocus: true, hideWindow: true },
-    { noFocus: false, hideWindow: true },
-  ])(
-    "manual sign-in with noFocus=$noFocus respects hideWindow=$hideWindow",
-    async ({ noFocus, hideWindow }) => {
+  test.each([true, false])(
+    "brings Chrome forward once for manual sign-in only when noFocus=%s",
+    async (noFocus) => {
       const pageActions = await import("../../src/browser/pageActions.js");
       // Signed out on the first check, signed in on the next one.
       vi.mocked(pageActions.ensureLoggedIn)
@@ -257,7 +248,6 @@ describe("runBrowserMode no-focus wiring", () => {
               // No Chrome to reuse; skip the wait for one.
               reuseChromeWaitMs: 0,
               noFocus,
-              hideWindow,
             },
             log,
           }),
@@ -268,7 +258,7 @@ describe("runBrowserMode no-focus wiring", () => {
       // The manual-login launch went through the fake, on every platform.
       expect(launchChrome).toHaveBeenCalledOnce();
       expect(log.mock.calls.some(([m]) => m.includes("Manual login required"))).toBe(true);
-      expect(activations).toEqual(noFocus && !hideWindow ? ["bringToFront"] : []);
+      expect(activations).toEqual(noFocus ? ["bringToFront"] : []);
     },
     15_000,
   );
@@ -313,14 +303,12 @@ describe("runBrowserMode no-focus wiring", () => {
   );
 
   test.each([
-    { mode: "local", noFocus: true, hideWindow: false },
-    { mode: "remote", noFocus: true, hideWindow: false },
-    { mode: "local", noFocus: false, hideWindow: false },
-    { mode: "local", noFocus: true, hideWindow: true },
-    { mode: "local", noFocus: false, hideWindow: true },
+    { mode: "local", noFocus: true },
+    { mode: "remote", noFocus: true },
+    { mode: "local", noFocus: false },
   ])(
-    "without focus emulation a $mode run with noFocus=$noFocus respects hideWindow=$hideWindow",
-    async ({ mode, noFocus, hideWindow }) => {
+    "without focus emulation a $mode run with noFocus=$noFocus activates before its first clicks",
+    async ({ mode, noFocus }) => {
       emulationFails = true;
       // Chat-mode setup clicks with trusted input before the send; record it in the same order.
       const pageActions = await import("../../src/browser/pageActions.js");
@@ -332,7 +320,7 @@ describe("runBrowserMode no-focus wiring", () => {
       const { runBrowserMode } = await import("../../src/browser/index.js");
       const config =
         mode === "local"
-          ? { manualLogin: false, noFocus, hideWindow, cookieSync: false }
+          ? { manualLogin: false, noFocus, cookieSync: false }
           : { remoteChrome: { host: "127.0.0.1", port: 9555 }, manualLogin: false, noFocus };
       await expect(runBrowserMode({ prompt: "no emulation", config, log })).rejects.toBe(
         SUBMIT_REACHED,
@@ -343,18 +331,14 @@ describe("runBrowserMode no-focus wiring", () => {
       vi.mocked(pageActions.ensureChatMode).mockReset();
       // The activation has to come before the first trusted click, not just before the send,
       // which still activates as before.
-      expect(activations).toEqual(
-        noFocus && !hideWindow ? ["bringToFront", "trustedClick"] : ["trustedClick"],
-      );
-      expect(fallbackLines).toHaveLength(noFocus && !hideWindow ? 1 : 0);
-      expect(submissions[0]?.activateBeforeTrustedInput).toBe(
-        !(hideWindow && process.platform === "darwin"),
-      );
+      expect(activations).toEqual(noFocus ? ["bringToFront", "trustedClick"] : ["trustedClick"]);
+      expect(fallbackLines).toHaveLength(noFocus ? 1 : 0);
+      expect(submissions[0]?.activateBeforeTrustedInput).toBe(true);
     },
   );
 
   test.each([true, false])(
-    "keeps a hidden window hidden during a local Cloudflare check with noFocus=%s",
+    "moves a hidden window on-screen for a local Cloudflare check only when noFocus=%s",
     async (noFocus) => {
       const pageActions = await import("../../src/browser/pageActions.js");
       vi.mocked(pageActions.ensureNotBlocked).mockRejectedValueOnce(
@@ -375,8 +359,9 @@ describe("runBrowserMode no-focus wiring", () => {
         .map(([message]) => /Created temporary Chrome profile at (.+)$/.exec(message)?.[1])
         .find(Boolean);
       if (profile) await rm(profile, { recursive: true, force: true });
-      expect(onscreen).not.toHaveBeenCalled();
-      expect(activations).toEqual([]);
+      // Hide-window setup keeps the window off-screen; only the challenge brings it back.
+      expect(onscreen).toHaveBeenCalledTimes(noFocus ? 1 : 0);
+      expect(activations).toEqual(noFocus ? ["bringToFront"] : []);
     },
   );
 });

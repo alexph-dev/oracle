@@ -59,9 +59,10 @@ async function submitPromptViaAdapter(ctx: ProviderDomFlowContext): Promise<void
   );
   state.committedTurns =
     typeof committedTurns === "number" && Number.isFinite(committedTurns) ? committedTurns : null;
-  if (state.committedTurns != null) {
-    // Commit verification can identify a new exchange after older ones unmount.
-    // Response capture uses the current DOM indices, not the pre-send count.
+  if (
+    state.committedTurns != null &&
+    (state.baselineTurns == null || state.committedTurns > state.baselineTurns)
+  ) {
     state.baselineTurns = Math.max(0, state.committedTurns - 1);
   }
 }

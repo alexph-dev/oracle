@@ -8,7 +8,6 @@ import path from "node:path";
 import { acquireManualLoginChromeForRunForTest } from "../../src/browser/index.js";
 import { releaseProjectSourcesBrowserTabLeaseForTest } from "../../src/browser/projectSourcesRunner.js";
 import { resolveBrowserConfig } from "../../src/browser/config.js";
-import { writeChromeProfileIdentity } from "../../src/browser/profileState.js";
 import { maybeReuseRunningChrome as maybeReuseRunningChromeForTest } from "../../src/browser/reuseChrome.js";
 import type { LaunchedChrome } from "chrome-launcher";
 
@@ -70,65 +69,6 @@ describe("maybeReuseRunningChrome", () => {
     expect(probe).not.toHaveBeenCalled();
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
-
-  test.each(reusePaths)(
-    "refuses to reuse Chrome with a non-canonical subprofile for %s",
-    async (_label, maybeReuse) => {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "oracle-chrome-reuse-"));
-      try {
-        await fs.writeFile(
-          path.join(tmpDir, "DevToolsActivePort"),
-          "9222\n/devtools/browser",
-          "utf8",
-        );
-        await fs.writeFile(path.join(tmpDir, "chrome.pid"), `${process.pid}\n`, "utf8");
-        await writeChromeProfileIdentity(tmpDir, process.pid, "Default");
-
-        await expect(
-          maybeReuse(tmpDir, noopLogger, {
-            expectedProfileDirectory: "Default",
-            findRunning: vi.fn(async () => ({
-              pid: process.pid,
-              port: 9222,
-              profileDirectory: "Profile 1",
-            })),
-            probe: vi.fn(async () => ({ ok: true as const })),
-          }),
-        ).rejects.toThrow(/expected Default/u);
-      } finally {
-        await fs.rm(tmpDir, { recursive: true, force: true });
-      }
-    },
-  );
-
-  test.each(reusePaths)(
-    "fails closed for %s when the running Chrome identity marker is missing",
-    async (_label, maybeReuse) => {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "oracle-chrome-reuse-"));
-      try {
-        await fs.writeFile(
-          path.join(tmpDir, "DevToolsActivePort"),
-          "9222\n/devtools/browser",
-          "utf8",
-        );
-        await fs.writeFile(path.join(tmpDir, "chrome.pid"), `${process.pid}\n`, "utf8");
-
-        await expect(
-          maybeReuse(tmpDir, noopLogger, {
-            expectedProfileDirectory: "Default",
-            findRunning: vi.fn(async () => ({
-              pid: process.pid,
-              port: 9222,
-              profileDirectory: "Default",
-            })),
-            probe: vi.fn(async () => ({ ok: true as const })),
-          }),
-        ).rejects.toThrow(/identity marker is missing/u);
-      } finally {
-        await fs.rm(tmpDir, { recursive: true, force: true });
-      }
-    },
-  );
 
   test.each(reusePaths)(
     "cleans stale locks for %s when a recorded Chrome pid is dead and no DevTools target is reachable",
@@ -286,7 +226,6 @@ describe("maybeReuseRunningChrome", () => {
       expect(maybeReuse).toHaveBeenCalledWith(tmpDir, noopLogger, {
         waitForPortMs: 0,
         chromePath: "/custom/stable-chrome",
-        expectedProfileDirectory: "Default",
       });
       const results = [firstResult, secondResult];
       expect(results.filter((result) => result.reusedChrome === null)).toHaveLength(1);

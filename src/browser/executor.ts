@@ -21,6 +21,9 @@ export async function resolveBrowserExecutor(
   remote?: { host: string; token?: string },
 ): Promise<BrowserExecutor> {
   const provider = resolveBrowserProvider(options.model);
+  if (process.env.ORACLE_GEMINI_ONLY === "1" && provider !== "gemini") {
+    throw new Error("Oracle is configured for Gemini only. Use native Codex for Astra.");
+  }
   if (!provider) {
     throw new Error(`Unsupported browser model: ${options.model}. Use a GPT or Gemini model.`);
   }

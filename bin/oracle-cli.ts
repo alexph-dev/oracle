@@ -1750,8 +1750,21 @@ function extractResponseIdFromSession(
   return runResponseId && runResponseId.startsWith("resp_") ? runResponseId : null;
 }
 
+function enforceGeminiOnly(mode: string, models: string[]): void {
+  if (
+    process.env.ORACLE_GEMINI_ONLY === "1" &&
+    (mode !== "browser" || models.some((model) => !model.startsWith("gemini-")))
+  ) {
+    throw new Error("Oracle is configured for Gemini web only. Use native Codex for Astra.");
+  }
+}
+
 function buildRunOptionsFromMetadata(metadata: SessionMetadata): RunOracleOptions {
   const stored = metadata.options ?? {};
+  enforceGeminiOnly(getSessionMode(metadata), [
+    stored.model ?? DEFAULT_MODEL,
+    ...(stored.models ?? []),
+  ]);
   return {
     prompt: stored.prompt ?? "",
     model: (stored.model as ModelName) ?? DEFAULT_MODEL,
@@ -2224,7 +2237,6 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     options.browserAttachmentTimeout = attachmentTimeoutEnv;
   }
 
-  let hasModelPreference = !optionUsesDefault("model") || Boolean(userConfig.model);
   let browserFollowup: Awaited<ReturnType<typeof resolveBrowserFollowupReference>> = null;
   if (options.followup) {
     if (normalizedMultiModels.length > 0) {
@@ -2233,25 +2245,17 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     browserFollowup = await resolveBrowserFollowupReference(options.followup, sessionStore);
     if (browserFollowup) {
       engine = "browser";
-      const geminiFollowup = browserFollowup.model.startsWith("gemini-");
-      if (geminiFollowup) hasModelPreference = !optionUsesDefault("model");
-      resolvedOptions.model = hasModelPreference
-        ? inferModelFromLabel(cliModelArg)
-        : browserFollowup.model;
-      if (geminiFollowup && resolvedOptions.model !== browserFollowup.model) {
+      if (
+        browserFollowup.model.startsWith("gemini-") &&
+        !optionUsesDefault("model") &&
+        inferModelFromLabel(cliModelArg) !== browserFollowup.model
+      ) {
         throw new Error(
           `This Gemini conversation uses ${browserFollowup.model}. Continue without --model or start a new session to change models.`,
         );
       }
-      if (
-        !geminiFollowup &&
-        (!resolvedOptions.model.startsWith("gpt-") || resolvedOptions.model.includes("codex"))
-      ) {
-        throw new Error(
-          `Model ${resolvedOptions.model} cannot continue this ChatGPT conversation. Choose a ChatGPT browser model such as gpt-6-pro.`,
-        );
-      }
-      resolvedOptions.effectiveModelId = resolvedOptions.model;
+      resolvedOptions.model = browserFollowup.model;
+      resolvedOptions.effectiveModelId = browserFollowup.model;
       resolvedOptions.followupSessionId = browserFollowup.sessionId;
       resolvedOptions.browserResumeConversationUrl = browserFollowup.resumeConversationUrl;
     } else {
@@ -2268,6 +2272,7 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     }
   }
   const activeModel = resolvedOptions.model;
+  enforceGeminiOnly(engine, [activeModel, ...normalizedMultiModels]);
   if (options.writeArtifacts && engine !== "browser") {
     throw new Error("--write-artifacts requires --engine browser.");
   }
@@ -2290,38 +2295,30 @@ async function runRootCommand(options: CliOptions): Promise<void> {
   const sessionMode: SessionMode = engine === "browser" ? "browser" : "api";
   const browserConfig = await (async (): Promise<BrowserSessionConfig | undefined> => {
     if (sessionMode !== "browser") return undefined;
+    if (browserFollowup) {
+      if (activeModel.startsWith("gemini-")) {
+        const { resolveBrowserModelLabel } = await import("../src/cli/browserConfig.js");
+        return {
+          ...browserFollowup.browserConfig,
+          desiredModel: resolveBrowserModelLabel(activeModel, activeModel),
+        };
+      }
+      return browserFollowup.browserConfig;
+    }
     const { buildBrowserConfig, resolveBrowserModelLabel } =
       await import("../src/cli/browserConfig.js");
-    const requestedModel = browserFollowup && !hasModelPreference ? activeModel : cliModelArg;
     const config = await buildBrowserConfig({
       ...options,
       remoteHost: remoteHost ?? undefined,
       model: activeModel,
-      browserRequestedModel: requestedModel,
-      browserModelLabel: resolveBrowserModelLabel(requestedModel, activeModel),
-      browserThinkingTime:
-        options.browserThinkingTime ??
-        (!hasModelPreference ? browserFollowup?.browserConfig.thinkingTime : undefined),
-      browserModelStrategy:
-        options.browserModelStrategy ??
-        (!hasModelPreference ? browserFollowup?.browserConfig.modelStrategy : undefined),
+      browserRequestedModel: cliModelArg,
+      browserModelLabel: resolveBrowserModelLabel(cliModelArg, activeModel),
     });
     config.modelIsImplicitDefault =
       optionUsesDefault("model") && !userConfig.model && !options.browserModelLabel;
-    const resolvedConfig = browserFollowup
-      ? {
-          ...browserFollowup.browserConfig,
-          // Keep the conversation and signed-in profile, but resolve this turn's
-          // model and effort from the current request instead of freezing its parent.
-          desiredModel: config.desiredModel,
-          thinkingTime: config.thinkingTime,
-          modelStrategy: config.modelStrategy,
-          modelIsImplicitDefault: config.modelIsImplicitDefault,
-        }
-      : config;
     return resolvedOptions.browserResumeConversationUrl
-      ? { ...resolvedConfig, resumeConversationUrl: resolvedOptions.browserResumeConversationUrl }
-      : resolvedConfig;
+      ? { ...config, resumeConversationUrl: resolvedOptions.browserResumeConversationUrl }
+      : config;
   })();
 
   if (previewMode) {

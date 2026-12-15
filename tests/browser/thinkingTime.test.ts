@@ -3192,25 +3192,14 @@ describe("unified Intelligence picker with Advanced -> Effort submenu", () => {
     return { ...dom, documentStub, trigger, menu };
   }
 
-  it.each(["Latest", "GPT-6"])(
-    "verifies Pro from checked %s radio and Pro slider",
-    async (model) => {
-      const dom = buildCurrentAstraPicker(4, model, model);
-      await expect(run(dom.documentStub, "pro", "Latest")).resolves.toEqual({
-        status: "already-selected",
-        label: "Pro",
-      });
-      expect(dom.keys).toHaveLength(0);
-    },
-  );
-
-  it("moves the checked GPT-6 model from Pro to Instant with verified effort", async () => {
-    const dom = buildCurrentAstraPicker(4, "GPT-6");
-    await expect(run(dom.documentStub, "light", "Latest")).resolves.toEqual({
-      status: "switched",
-      label: "Instant",
+  it("verifies the current GPT-6 Pro picker from GPT-6 radio and Pro slider", async () => {
+    const dom = buildCurrentAstraPicker(4);
+    await expect(run(dom.documentStub, "pro", "GPT-6")).resolves.toEqual({
+      status: "already-selected",
+      label: "Pro",
     });
-    expect(dom.keys).toHaveLength(4);
+    expect(dom.thumb.getAttribute("aria-valuenow")).toBe("4");
+    expect(dom.keys).toHaveLength(0);
   });
 
   it("moves the current GPT-6 slider to Pro and rejects a checked Sol radio", async () => {

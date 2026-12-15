@@ -39,7 +39,7 @@ oracle --followup browser-architecture-review \
   --file "src/auth/rate-limiter.ts"
 ```
 
-Oracle creates a child session, reopens the parent's exact ChatGPT conversation, and submits the new prompt there. It inherits the parent's browser profile; the current request or configured model preference determines the model, with the parent model as fallback. Model selection is verified, Deep Research is disabled for the resumed turn, and the conversation is left unarchived.
+Oracle creates a child session, reopens the parent's exact ChatGPT conversation, and submits the new prompt there. It inherits the parent's browser profile, browser configuration, and model, bypasses the model picker, disables Deep Research for the resumed turn, and leaves the conversation unarchived.
 
 Browser resume is fail-closed: Oracle refuses to submit if the saved URL is not a recoverable HTTPS ChatGPT conversation, the page has no stable prior turns, or the browser lands on a different conversation.
 

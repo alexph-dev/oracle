@@ -329,3 +329,16 @@ describe("browser provider routing", () => {
     await expect(execute({ prompt: "fixture" })).rejects.toThrow(/Remote Gemini image/);
   });
 });
+
+test("Gemini-only routing rejects GPT before local or remote browser dispatch", async () => {
+  vi.stubEnv("ORACLE_GEMINI_ONLY", "1");
+  try {
+    for (const remote of [undefined, { host: "localhost", token: "fixture" }]) {
+      await expect(resolveBrowserExecutor({ model: "gpt-6-pro" }, remote)).rejects.toThrow(
+        "Gemini only",
+      );
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

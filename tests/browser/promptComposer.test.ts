@@ -368,9 +368,6 @@ describe("promptComposer", () => {
       const prompt = "Reply with the word ok.";
       const runtime = {
         evaluate: vi.fn(async ({ expression }: { expression: string }) => {
-          if (expression.includes("turnKeys: turns.map")) {
-            return { result: { value: { turnKeys: [], href: "https://chatgpt.com/" } } };
-          }
           if (expression.includes("status: 'settling'")) {
             return { result: { value: { status: "point", x: 30, y: 40 } } };
           }
@@ -949,9 +946,6 @@ describe("promptComposer", () => {
     const onPromptSubmitted = vi.fn();
     const runtime = {
       evaluate: vi.fn(async ({ expression }: { expression: string }) => {
-        if (expression.includes("turnKeys: turns.map")) {
-          return { result: { value: { turnKeys: [], href: "https://chatgpt.com/" } } };
-        }
         if (expression.includes("document.readyState")) {
           return { result: { value: { ready: true, composer: true, fileInput: false } } };
         }
@@ -1015,9 +1009,6 @@ describe("promptComposer", () => {
       let clickedAt: number | null = null;
       const runtime = {
         evaluate: vi.fn(async ({ expression }: { expression: string }) => {
-          if (expression.includes("turnKeys: turns.map")) {
-            return { result: { value: { turnKeys: [], href: "https://chatgpt.com/" } } };
-          }
           if (expression.includes("document.readyState")) {
             return { result: { value: { ready: true, composer: true, fileInput: false } } };
           }
@@ -1096,9 +1087,6 @@ describe("promptComposer", () => {
     try {
       const runtime = {
         evaluate: vi.fn(async ({ expression }: { expression: string }) => {
-          if (expression.includes("turnKeys: turns.map")) {
-            return { result: { value: { turnKeys: [], href: "https://chatgpt.com/" } } };
-          }
           if (expression.includes("document.readyState")) {
             return { result: { value: { ready: true, composer: true, fileInput: false } } };
           }

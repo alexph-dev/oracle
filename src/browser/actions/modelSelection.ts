@@ -1,7 +1,6 @@
 import type { ChromeClient, BrowserLogger, BrowserModelStrategy } from "../types.js";
 import type { BrowserModelSelectionEvidence } from "../../sessionStore.js";
 import {
-  LATEST_MODEL_LABELS,
   COMPOSER_MODEL_SIGNAL_SELECTOR,
   MENU_CONTAINER_SELECTOR,
   MENU_ITEM_SELECTOR,
@@ -206,8 +205,14 @@ function assertResolvedModelSelection(desiredModel: string, resolvedLabel: strin
     return;
   }
   if (desired === "gpt-6" || desired === "latest") {
-    // Preserve the observed model name while rejecting effort-only or variant labels.
-    if (LATEST_MODEL_LABELS.some((label) => label === resolvedLabel.normalize("NFC").trim())) {
+    // The advanced radio is localized or named GPT-6. Only the documented exact
+    // labels are evidence of GPT-6 Astra; a generic picker result cannot verify the model.
+    if (
+      resolvedLabel.normalize("NFC").trim() === "GPT-6" ||
+      resolvedLabel.normalize("NFC").trim() === "Latest" ||
+      resolvedLabel.normalize("NFC").trim() === "最新" ||
+      resolvedLabel.normalize("NFC").trim() === "최신"
+    ) {
       return;
     }
     throw new Error(
@@ -338,11 +343,12 @@ function buildModelSelectionExpression(
     // while GPT-5.6 Sol's reads "5.6 Pro". Declared up front: getResolvedLabel
     // runs on the picker-less path before the selection helpers below are initialized.
     const targetIsGpt6 = normalizedTarget === 'gpt 6' || normalizedTarget === 'latest';
-    // ChatGPT also names the Latest radio GPT-6. Keep the allow-list exact so
-    // Sol, future versions, and effort labels cannot satisfy a Latest request.
+    // Prefer GPT-6 and retain the legacy localized Latest labels (for example, Japanese "最新").
+    // Keep this allow-list exact so GPT-5.6 Sol or an arbitrary localized menu
+    // row can never satisfy a Latest request.
     const isGpt6ModelLabel = (value) => {
       const label = String(value ?? '').normalize('NFC').trim();
-      return ${JSON.stringify(LATEST_MODEL_LABELS)}.includes(label);
+      return label === 'GPT-6' || label === 'Latest' || label === '最新' || label === '최신';
     };
     const normalizedTokens = Array.from(new Set([normalizedTarget, ...LABEL_TOKENS]))
       .map((token) => normalizeText(token))
@@ -1641,7 +1647,11 @@ function buildModelMatchersLiteral(targetModel: string): {
     testIdTokens.add("gpt56");
   }
   if (base === "gpt-6" || base === "latest") {
-    for (const label of LATEST_MODEL_LABELS) push(label.toLowerCase(), labelTokens);
+    // Canonical GPT-6 name and exact legacy Latest labels.
+    push("gpt-6", labelTokens);
+    push("latest", labelTokens);
+    push("最新", labelTokens);
+    push("최신", labelTokens);
   }
   // Numeric variations (5.5 <-> 55 <-> gpt-5-5)
   if (base.includes("5.5") || base.includes("5-5") || base.includes("55")) {

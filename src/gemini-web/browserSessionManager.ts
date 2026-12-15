@@ -55,7 +55,11 @@ export async function openGeminiBrowserSession(
       logger,
       "about:blank",
       endpoint.browserWSEndpoint,
-      { approvalWaitMs: resolvedConfig.approvalWaitMs, fallbackToDefault: false },
+      {
+        approvalWaitMs: resolvedConfig.approvalWaitMs,
+        fallbackToDefault: false,
+        background: resolvedConfig.hideWindow,
+      },
     );
     return {
       profileDir: endpoint.profileRoot ?? profileDir,
@@ -101,7 +105,7 @@ export async function openGeminiBrowserSession(
   }
 
   const connection = await connectWithNewTab(port, log ?? (() => {}), undefined, undefined, {
-    hideWindow: resolvedConfig.hideWindow && !resolvedConfig.headless,
+    background: resolvedConfig.hideWindow && !resolvedConfig.headless,
   });
   const client = connection.client;
   const targetId = connection.targetId;

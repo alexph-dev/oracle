@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Gemini: select 4 Neon in the signed-in browser model picker for Oracle reviews and continue the saved conversation.
+- Gemini: select 4 Carbon or 4 Neon in the signed-in browser model picker for Oracle reviews and continue the saved conversation.
 
 ## 0.25.0 - 2026-12-05
 
@@ -92,17 +92,7 @@
 - CI: use Xcode 27 runners for macOS tests and release packaging while retaining the notifier's explicit macOS 13 deployment target.
 - Dependencies: refresh the OpenAI SDK, dotenv, qs, Puppeteer and DevTools types within the two-day cooldown, plus CI and release action pins; retain Node >=24 and Undici 7.
 
-### Local integration fixes
-
-- Browser: verify Chat/Work follow-up submission by stable turn identity when old exchanges are virtualized, and refresh saved profile endpoints before reattachment without launching replacement browsers on ambiguous connection or response errors.
 - Gemini: add subscription-backed `gemini-4-argon` defaulting to High thinking with no silent fallback, parse framed web responses, and continue saved local/remote web conversations with their original model and browser profile.
-- Browser: recognize the exact GPT-6 model radio for Latest requests and preserve its observed label in verified selection evidence.
-- Browser: create macOS hidden-window runs minimized without activation, using focus emulation for input; negative off-screen coordinates are clamped onto the desktop by Chrome. Preserve normal visible launches and recoverable responses.
-
-- Browser: pin persistent manual-login launches and shared-process reuse to the `Default` Chrome subprofile, so another subprofile in the same user-data directory cannot silently take over a review.
-- Browser: reuse Browser Harness's endpoint-scoped macOS approval helper while a local browser handshake is pending; stop the helper and its native child on completion, error, or timeout.
-- Browser: honor the current model and effort when continuing a saved conversation instead of silently restoring its parent model; verify model selection on resumed local and remote browser runs.
-- Browser: make saved ChatGPT `--followup` sessions unarchive only their exact conversation (archived banner or Chat/Work header menu) before prompt preparation, fail closed if navigation resolves elsewhere, and keep the child conversation unarchived.
 
 ## 0.21.6 - 2026-10-16
 

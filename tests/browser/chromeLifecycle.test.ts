@@ -2,15 +2,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import net from "node:net";
 
 const cdpNewMock = vi.fn();
 const cdpCloseMock = vi.fn();
 const cdpListMock = vi.fn();
 const cdpVersionMock = vi.fn();
 const chromeLaunchMock = vi.fn();
-const stopLocalApprovalMock = vi.fn();
-const startLocalApprovalMock = vi.fn(() => stopLocalApprovalMock);
 const cdpMock = Object.assign(vi.fn(), {
   // biome-ignore lint/style/useNamingConvention: CDP API uses capitalized members.
   New: cdpNewMock,
@@ -23,14 +20,6 @@ const cdpMock = Object.assign(vi.fn(), {
 });
 
 vi.mock("chrome-remote-interface", () => ({ default: cdpMock }));
-vi.mock("../../src/browser/localApproval.js", () => ({
-  startLocalBrowserApproval: startLocalApprovalMock,
-}));
-
-beforeEach(() => {
-  startLocalApprovalMock.mockClear();
-  stopLocalApprovalMock.mockClear();
-});
 
 vi.mock("chrome-launcher", async (importOriginal) => {
   const original = await importOriginal<typeof import("chrome-launcher")>();
@@ -255,69 +244,12 @@ describe("hidden-window launch flags", () => {
     chromeLaunchMock.mockReset();
   });
 
-  test.each([
-    [undefined, "Default"],
-    ["/tmp/cookie-source/Profile 7", "Default"],
-  ])(
-    "pins a persistent manual-login launch to Chrome profile %s",
-    async (configuredProfile, expectedProfile) => {
-      const { launchChrome } = await import("../../src/browser/chromeLifecycle.js");
-      const { resolveBrowserConfig } = await import("../../src/browser/config.js");
-      const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-manual-profile-"));
-      chromeLaunchMock.mockResolvedValue({ pid: 1234, port: 9222, kill: vi.fn() });
-
-      try {
-        await launchChrome(
-          resolveBrowserConfig({
-            chromeProfile: configuredProfile,
-            manualLogin: true,
-            manualLoginProfileDir: userDataDir,
-          }),
-          userDataDir,
-          vi.fn() as never,
-        );
-
-        expect(chromeLaunchMock).toHaveBeenCalledWith(
-          expect.objectContaining({
-            chromeFlags: expect.arrayContaining([`--profile-directory=${expectedProfile}`]),
-          }),
-        );
-      } finally {
-        await rm(userDataDir, { recursive: true, force: true });
-      }
-    },
-  );
-
-  test("refuses a manual-login launch on an occupied fixed DevTools port", async () => {
-    const { launchChrome } = await import("../../src/browser/chromeLifecycle.js");
-    const { resolveBrowserConfig } = await import("../../src/browser/config.js");
-    const server = net.createServer();
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Expected TCP server address");
-
-    try {
-      await expect(
-        launchChrome(
-          resolveBrowserConfig({ manualLogin: true, debugPort: address.port }),
-          "/tmp/oracle-manual-profile",
-          vi.fn() as never,
-        ),
-      ).rejects.toThrow(/occupied DevTools port/u);
-      expect(chromeLaunchMock).not.toHaveBeenCalled();
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
-  });
-
-  test("suppresses the startup window for hidden macOS launches", async () => {
+  test("keeps macOS Chrome rendered in an off-screen window", async () => {
     const { buildChromeFlagsForTest } = await import("../../src/browser/chromeLifecycle.js");
     const flags = buildChromeFlagsForTest(false, undefined, true);
 
     if (process.platform === "darwin") {
-      expect(flags).toContain("--no-startup-window");
+      expect(flags).toContain("--window-position=-32000,-32000");
     } else {
       expect(flags).not.toContain("--window-position=-32000,-32000");
     }
@@ -485,7 +417,7 @@ describe("hidden-window launch flags", () => {
             windowState: "normal",
           },
         });
-        expect(launchFlags).toContain("--no-startup-window");
+        expect(launchFlags).toContain("--window-position=-32000,-32000");
       } finally {
         await rm(userDataDir, { recursive: true, force: true });
       }
@@ -493,7 +425,7 @@ describe("hidden-window launch flags", () => {
   );
 
   test("restores the exact pre-hide bounds for a persistent macOS window", async () => {
-    const { minimizeChromeWindow, positionChromeWindowOnscreen } =
+    const { positionChromeWindowOffscreen, positionChromeWindowOnscreen } =
       await import("../../src/browser/chromeLifecycle.js");
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-window-state-"));
     const browser = {
@@ -506,7 +438,11 @@ describe("hidden-window launch flags", () => {
     const logger = vi.fn();
 
     try {
-      await minimizeChromeWindow({ Browser: browser } as never, userDataDir, logger as never);
+      await positionChromeWindowOffscreen(
+        { Browser: browser } as never,
+        userDataDir,
+        logger as never,
+      );
       await positionChromeWindowOnscreen(
         { Browser: browser } as never,
         userDataDir,
@@ -516,7 +452,7 @@ describe("hidden-window launch flags", () => {
       if (process.platform === "darwin") {
         expect(browser.setWindowBounds).toHaveBeenNthCalledWith(1, {
           windowId: 7,
-          bounds: { windowState: "minimized" },
+          bounds: { left: -32_000, top: -32_000, windowState: "normal" },
         });
         expect(browser.setWindowBounds).toHaveBeenNthCalledWith(2, {
           windowId: 7,
@@ -529,29 +465,6 @@ describe("hidden-window launch flags", () => {
       await rm(userDataDir, { recursive: true, force: true });
     }
   });
-
-  test.skipIf(process.platform !== "darwin")(
-    "never records Oracle's own off-screen window as the visible placement",
-    async () => {
-      const { minimizeChromeWindow, positionChromeWindowOnscreen } =
-        await import("../../src/browser/chromeLifecycle.js");
-      const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-hidden-window-"));
-      const browser = {
-        getWindowForTarget: vi.fn().mockResolvedValue({ windowId: 11 }),
-        getWindowBounds: vi.fn().mockResolvedValue({
-          bounds: { left: -32_000, top: -32_000, width: 1280, height: 720, windowState: "normal" },
-        }),
-        setWindowBounds: vi.fn().mockResolvedValue(undefined),
-      };
-      try {
-        await minimizeChromeWindow({ Browser: browser } as never, userDataDir, () => {});
-        await positionChromeWindowOnscreen({ Browser: browser } as never, userDataDir, () => {});
-        expect(browser.setWindowBounds).toHaveBeenCalledTimes(1);
-      } finally {
-        await rm(userDataDir, { recursive: true, force: true });
-      }
-    },
-  );
 
   test("preserves an unmarked user-positioned macOS window with negative bounds", async () => {
     const { positionChromeWindowOnscreen } = await import("../../src/browser/chromeLifecycle.js");
@@ -581,7 +494,7 @@ describe("hidden-window launch flags", () => {
   });
 
   test("restores a pre-hide maximized macOS window without forcing normal bounds", async () => {
-    const { minimizeChromeWindow, positionChromeWindowOnscreen } =
+    const { positionChromeWindowOffscreen, positionChromeWindowOnscreen } =
       await import("../../src/browser/chromeLifecycle.js");
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), "oracle-maximized-window-"));
     const browser = {
@@ -592,7 +505,11 @@ describe("hidden-window launch flags", () => {
     const logger = vi.fn();
 
     try {
-      await minimizeChromeWindow({ Browser: browser } as never, userDataDir, logger as never);
+      await positionChromeWindowOffscreen(
+        { Browser: browser } as never,
+        userDataDir,
+        logger as never,
+      );
       await positionChromeWindowOnscreen(
         { Browser: browser } as never,
         userDataDir,
@@ -733,72 +650,6 @@ describe("connectWithNewTab", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-
-  test.skipIf(process.platform !== "darwin").each([false, true])(
-    "opens a rendered hidden window without taking desktop focus (background=%s)",
-    async (background) => {
-      const { connectWithNewTab } = await import("../../src/browser/chromeLifecycle.js");
-      let desktopActivated = false;
-      let renderedWindow = false;
-      let windowState: string | undefined;
-      const browser = {
-        Target: {
-          createTarget: vi.fn(async (options) => {
-            desktopActivated = options.focus !== false;
-            renderedWindow = options.newWindow === true && options.background !== true;
-            windowState = options.windowState;
-            return { targetId: "hidden-page" };
-          }),
-        },
-        close: vi.fn(async () => undefined),
-      };
-      const page = {};
-      cdpVersionMock.mockResolvedValue({
-        webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/hidden",
-      });
-      cdpNewMock.mockImplementation(async () => {
-        desktopActivated = true;
-        return { id: "foreground-page" };
-      });
-      cdpMock.mockImplementation(async (options) =>
-        options.target === "hidden-page" ? page : browser,
-      );
-      const connection = await connectWithNewTab(9222, () => {}, "about:blank", undefined, {
-        hideWindow: true,
-        background,
-        fallbackToDefault: false,
-      });
-      expect(desktopActivated).toBe(false);
-      expect(renderedWindow).toBe(true);
-      expect(windowState).toBe("minimized");
-      expect(connection.targetId).toBe("hidden-page");
-      expect(connection.client).toBe(page);
-    },
-  );
-
-  test.skipIf(process.platform !== "darwin").each([false, true])(
-    "fails closed when a hidden target cannot be created (background=%s)",
-    async (background) => {
-      cdpVersionMock.mockRejectedValue(new Error("browser endpoint unavailable"));
-      const { connectWithNewTab, createChromePageTarget } =
-        await import("../../src/browser/chromeLifecycle.js");
-      await expect(
-        connectWithNewTab(9222, vi.fn<(message: string) => void>(), "about:blank", undefined, {
-          hideWindow: true,
-          background,
-          fallbackToDefault: true,
-        }),
-      ).rejects.toThrow("refusing to attach to default target");
-      await expect(
-        createChromePageTarget(9222, vi.fn<(message: string) => void>(), undefined, {
-          hideWindow: true,
-          background,
-        }),
-      ).resolves.toBeUndefined();
-      expect(cdpNewMock).not.toHaveBeenCalled();
-      expect(cdpMock).not.toHaveBeenCalled();
-    },
-  );
 
   test("falls back to default target when new tab cannot be opened", async () => {
     cdpNewMock.mockRejectedValue(new Error("boom"));
@@ -1253,11 +1104,6 @@ describe("closeBlankChromeTabs", () => {
       "[browser] Waiting for Chrome remote debugging approval for 127.0.0.1:9222...",
     );
     expect(connection.targetId).toBe("target-10");
-    expect(startLocalApprovalMock).toHaveBeenCalledWith(
-      "ws://127.0.0.1:9222/devtools/browser/abc",
-      logger,
-    );
-    expect(stopLocalApprovalMock).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -1283,7 +1129,6 @@ describe("closeBlankChromeTabs", () => {
     await assertion;
 
     expect(cdpMock).toHaveBeenCalledTimes(1);
-    expect(stopLocalApprovalMock).toHaveBeenCalledOnce();
     expect(logger).toHaveBeenCalledWith(
       "[browser] Waiting for Chrome remote debugging approval for 127.0.0.1:9222...",
     );

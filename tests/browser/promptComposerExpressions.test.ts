@@ -152,10 +152,11 @@ describe("prompt composer attachment expressions", () => {
     expect(evaluateAttachmentReadyExpression([fileName], document)).toBe(true);
   });
 
-  test("attachment ready check uses the active editor's composer wrapper before its form", () => {
+  test("attachment ready check uses send button composer wrapper before its form", () => {
     const fileName = "oracle-diagnostic-unique-20260521.txt";
     const document = new FakeDocument([
       new FakeElement("div", { "data-testid": "unified-composer" }, [
+        new FakeElement("textarea", { id: "prompt-textarea" }),
         new FakeElement("div", { "data-testid": "attachment-chip" }, [
           new FakeElement("span", {}, [], fileName),
           new FakeElement("button", { "aria-label": `Remove file 1: ${fileName}` }),

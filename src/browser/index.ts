@@ -30,7 +30,7 @@ import {
   launchChrome,
   findEphemeralPort,
   registerTerminationHooks,
-  minimizeChromeWindow,
+  positionChromeWindowOffscreen,
   positionChromeWindowOnscreen,
   connectToRemoteChrome,
   connectWithNewTab,
@@ -38,7 +38,6 @@ import {
   createChromePageTarget,
   ensureChromePageTargetAfterClose,
   closeBlankChromeTabs,
-  DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
 } from "./chromeLifecycle.js";
 import { clearStaleChatGptConversationCookies, syncCookies } from "./cookies.js";
 import {
@@ -108,7 +107,6 @@ import {
   shouldCleanupManualLoginProfileState,
   terminateRecordedChromeForProfile,
   writeChromePid,
-  writeChromeProfileIdentity,
   writeDevToolsActivePort,
 } from "./profileState.js";
 import {
@@ -137,7 +135,6 @@ import { connectToExistingChatGptTab } from "./liveTabs.js";
 import { captureBrowserDiagnostics } from "./domDebug.js";
 import {
   archiveChatGptConversation,
-  ensureChatGptConversationUnarchived,
   resolveBrowserArchiveDecision,
 } from "./actions/archiveConversation.js";
 import {
@@ -170,33 +167,6 @@ export {
   startThinkingStatusMonitorForTest,
 } from "./actions/thinkingStatus.js";
 
-async function prepareResumedConversation(
-  Runtime: ChromeClient["Runtime"],
-  logger: BrowserLogger,
-  conversationUrl: string,
-  timeoutMs: number,
-  deps: {
-    waitForHydration?: typeof waitForResumedConversationHydration;
-    ensureUnarchived?: typeof ensureChatGptConversationUnarchived;
-    ensureReady?: typeof ensurePromptReady;
-  } = {},
-): Promise<void> {
-  const waitForHydration = deps.waitForHydration ?? waitForResumedConversationHydration;
-  const ensureUnarchived = deps.ensureUnarchived ?? ensureChatGptConversationUnarchived;
-  const ensureReady = deps.ensureReady ?? ensurePromptReady;
-  await waitForHydration(Runtime, timeoutMs, logger, {
-    requirePriorTurns: true,
-    requirePromptReady: false,
-    expectedConversationUrl: conversationUrl,
-  });
-  await ensureUnarchived(Runtime, logger, conversationUrl, timeoutMs);
-  await waitForHydration(Runtime, timeoutMs, logger, {
-    ensurePromptReady: ensureReady,
-    requirePriorTurns: true,
-    requirePromptReady: true,
-    expectedConversationUrl: conversationUrl,
-  });
-}
 function isCloudflareChallengeError(error: unknown): error is BrowserAutomationError {
   if (!(error instanceof BrowserAutomationError)) return false;
   return (error.details as { stage?: string } | undefined)?.stage === "cloudflare-challenge";
@@ -684,7 +654,6 @@ function shouldCloseOwnedRunTargetAfterRun(options: {
   runStatus: "attempted" | "complete" | "cancelled";
   ownsTarget: boolean;
   keepBrowser: boolean;
-  failedBeforeNavigation?: boolean;
   closeOwnedTabOnComplete?: boolean;
   closeOwnedTabOnCancel?: boolean;
 }): boolean {
@@ -692,8 +661,7 @@ function shouldCloseOwnedRunTargetAfterRun(options: {
     options.ownsTarget &&
     ((options.runStatus === "cancelled" &&
       (options.closeOwnedTabOnCancel ?? !options.keepBrowser)) ||
-      ((options.runStatus === "complete" ||
-        (options.runStatus === "attempted" && Boolean(options.failedBeforeNavigation))) &&
+      (options.runStatus === "complete" &&
         (Boolean(options.closeOwnedTabOnComplete) || !options.keepBrowser)))
   );
 }
@@ -1160,7 +1128,6 @@ async function runBrowserModeInternal(
   let client: ChromeClient | null = null;
   let isolatedTargetId: string | null = null;
   let ownsTarget = true;
-  let navigationStarted = false;
   const startedAt = Date.now();
   let answerText = "";
   let answerMarkdown = "";
@@ -1206,7 +1173,6 @@ async function runBrowserModeInternal(
               fallbackToDefault: !strictTabIsolation && !(config.noFocus && !config.headless),
               retries: devtoolsRetries,
               retryDelayMs: 500,
-              hideWindow: config.hideWindow && !config.headless,
               background: config.noFocus,
             }),
           async (connection) => {
@@ -1288,6 +1254,7 @@ async function runBrowserModeInternal(
     const raceWithDisconnect = <T>(promise: Promise<T>): Promise<T> =>
       cancellation.race(Promise.race([promise, disconnectPromise]));
     const { Network, Page, Runtime, Input, DOM, Target } = client;
+    const loginClient = client;
 
     const domainEnablers = [Network.enable({}), Page.enable(), Runtime.enable()];
     if (DOM && typeof DOM.enable === "function") {
@@ -1296,7 +1263,7 @@ async function runBrowserModeInternal(
     await Promise.all(domainEnablers);
     if (config.browserTabRef) await claimBrowserTarget(Runtime, targetClaimId);
     if (!config.headless && config.hideWindow) {
-      await minimizeChromeWindow(client, userDataDir, logger);
+      await positionChromeWindowOffscreen(client, userDataDir, logger);
     } else if (!config.headless) {
       // Persistent profiles can retain bounds from a prior hidden run. Visible
       // local runs must actively restore the Oracle-owned Chrome window.
@@ -1306,8 +1273,7 @@ async function runBrowserModeInternal(
     // coordinates, which ChatGPT silently drops when the window is hidden or
     // occluded. Emulate focus so the page behaves like a foreground tab.
     const focusEmulated = await enableFocusEmulation(client, logger, "local target");
-    if (!config.hideWindow)
-      await activateWithoutFocusEmulation(Page, config.noFocus, focusEmulated, logger);
+    await activateWithoutFocusEmulation(Page, config.noFocus, focusEmulated, logger);
     removeDialogHandler = installJavaScriptDialogAutoDismissal(Page, logger);
     if (!profileIsPreSigned) {
       await Network.clearBrowserCookies();
@@ -1385,9 +1351,6 @@ async function runBrowserModeInternal(
       );
     }
 
-    // After navigation starts, ChatGPT may restore a draft or an in-flight turn.
-    // Only a newly owned target that never reached this point is safe on failure.
-    navigationStarted = true;
     if (config.browserTabRef) {
       if (isResumingConversation) {
         await raceWithDisconnect(
@@ -1396,17 +1359,14 @@ async function runBrowserModeInternal(
       }
       await raceWithDisconnect(ensureNotBlocked(Runtime, config.headless, logger));
       await raceWithDisconnect(ensureLoggedIn(Runtime, logger));
+      await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
       if (isResumingConversation) {
         await raceWithDisconnect(
-          prepareResumedConversation(
-            Runtime,
-            logger,
-            config.resumeConversationUrl as string,
-            config.inputTimeoutMs,
-          ),
+          waitForResumedConversationHydration(Runtime, config.inputTimeoutMs, logger, {
+            requirePriorTurns: true,
+            expectedConversationUrl: config.resumeConversationUrl as string,
+          }),
         );
-      } else {
-        await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
       }
     } else {
       const baseUrl = CHATGPT_URL;
@@ -1424,12 +1384,13 @@ async function runBrowserModeInternal(
           timeoutMs: config.timeoutMs,
           profileDir: userDataDir,
           keepBrowser: effectiveKeepBrowser,
-          onLoginRequired:
-            config.headless || config.hideWindow
-              ? undefined
-              : async () => {
-                  if (config.noFocus) await bringChromeForwardForUser(Page, logger, "sign-in");
-                },
+          onLoginRequired: config.headless
+            ? undefined
+            : async () => {
+                if (config.hideWindow)
+                  await positionChromeWindowOnscreen(loginClient, userDataDir, logger);
+                if (config.noFocus) await bringChromeForwardForUser(Page, logger, "sign-in");
+              },
         }),
       );
 
@@ -1438,14 +1399,7 @@ async function runBrowserModeInternal(
           navigateToChatGPT(Page, Runtime, config.resumeConversationUrl as string, logger),
         );
         await raceWithDisconnect(ensureNotBlocked(Runtime, config.headless, logger));
-        await raceWithDisconnect(
-          prepareResumedConversation(
-            Runtime,
-            logger,
-            config.resumeConversationUrl as string,
-            config.inputTimeoutMs,
-          ),
-        );
+        await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
       } else if (config.url !== baseUrl) {
         await raceWithDisconnect(
           navigateToPromptReadyWithFallback(Page, Runtime, {
@@ -1458,6 +1412,19 @@ async function runBrowserModeInternal(
         );
       } else {
         await raceWithDisconnect(ensurePromptReady(Runtime, config.inputTimeoutMs, logger));
+      }
+      if (isResumingConversation) {
+        // A resumed thread loads its prior history after navigation; ChatGPT can reset the
+        // composer mid-hydration and wipe a freshly-typed prompt. Wait for hydration to settle
+        // and re-confirm the composer before the prompt is typed/submitted below. Wrapped in
+        // raceWithDisconnect so a dropped client aborts immediately instead of polling to the
+        // hydration deadline. Shared with the remote path via the same helper.
+        await raceWithDisconnect(
+          waitForResumedConversationHydration(Runtime, config.inputTimeoutMs, logger, {
+            requirePriorTurns: true,
+            expectedConversationUrl: config.resumeConversationUrl as string,
+          }),
+        );
       }
     }
     const chatMode = await raceWithDisconnect(
@@ -1532,14 +1499,17 @@ async function runBrowserModeInternal(
     const updateConversationHint = conversationUrlMonitor.update;
     await captureRuntimeSnapshot();
     const modelStrategy = config.modelStrategy ?? DEFAULT_MODEL_STRATEGY;
-    if (config.desiredModel && modelStrategy !== "ignore") {
+    if (
+      config.desiredModel &&
+      modelStrategy !== "ignore" &&
+      (!isResumingConversation || modelStrategy === "strict")
+    ) {
       modelSelectionEvidence = await raceWithDisconnect(
         withRetries(
           () =>
             ensureModelSelection(Runtime, config.desiredModel as string, logger, modelStrategy, {
               implicitDefault: config.modelIsImplicitDefault,
-              // Saved follow-ups keep selecting the verified model; only strict mode is read-only.
-              observeOnly: isResumingConversation && modelStrategy === "strict",
+              observeOnly: isResumingConversation,
             }),
           {
             retries: 2,
@@ -1562,12 +1532,16 @@ async function runBrowserModeInternal(
       logger(
         `Prompt textarea ready (after model switch, ${promptText.length.toLocaleString()} chars queued)`,
       );
-    } else if (modelStrategy === "ignore") {
+    } else if (modelStrategy === "ignore" || isResumingConversation) {
       modelSelectionEvidence = buildSkippedModelSelectionEvidence(
         config.desiredModel,
         modelStrategy,
       );
-      logger("Model picker: skipped (strategy=ignore)");
+      logger(
+        isResumingConversation
+          ? "Model picker: skipped (resumed conversation)"
+          : "Model picker: skipped (strategy=ignore)",
+      );
     }
     const deepResearch = config.researchMode === "deep";
     if (shouldApplyThinkingTimeSelection(config)) {
@@ -1688,10 +1662,11 @@ async function runBrowserModeInternal(
         input: Input,
         page: Page,
         // Still activates before the send; the fallback line was logged when the tab was set up.
-        activateBeforeTrustedInput:
-          process.platform === "darwin" && config.hideWindow && !config.headless
-            ? false
-            : shouldActivateBeforeTrustedInput(config.noFocus, focusEmulated, () => undefined),
+        activateBeforeTrustedInput: shouldActivateBeforeTrustedInput(
+          config.noFocus,
+          focusEmulated,
+          () => undefined,
+        ),
         logger,
         timeoutMs: config.timeoutMs,
         inputTimeoutMs: config.inputTimeoutMs ?? undefined,
@@ -2380,7 +2355,10 @@ async function runBrowserModeInternal(
         `oracle --engine browser --browser-manual-login ` +
         `--browser-manual-login-profile-dir ${JSON.stringify(userDataDir)}`;
       await emitRuntimeHint();
-      if (config.noFocus && !config.headless && !config.hideWindow) {
+      if (config.noFocus && !config.headless) {
+        // As in the sign-in wait, a hidden window has to come back on-screen for the check.
+        if (config.hideWindow && client)
+          await positionChromeWindowOnscreen(client, userDataDir, logger);
         await bringChromeForwardForUser(client?.Page, logger, "the Cloudflare check");
       }
       logger("Cloudflare challenge detected; leaving browser open so you can complete the check.");
@@ -2472,14 +2450,13 @@ async function runBrowserModeInternal(
       } catch {
         // ignore
       }
-      // Failed targets are disposable only before navigation; later failures may
-      // contain a draft or an unconfirmed submission needed for recovery.
+      // Close the isolated tab once the response has been fully captured to prevent
+      // tab accumulation across repeated runs. Keep the tab open on incomplete runs
+      // so reattach can recover the response.
       const shouldCloseOwnedRunTarget = shouldCloseOwnedRunTargetAfterRun({
         runStatus,
         ownsTarget,
         keepBrowser: effectiveKeepBrowser,
-        failedBeforeNavigation:
-          !navigationStarted && !connectionClosedUnexpectedly && !preserveBrowserOnError,
         closeOwnedTabOnComplete: options.closeOwnedTabOnComplete,
         closeOwnedTabOnCancel: options.closeOwnedTabOnCancel,
       });
@@ -2515,12 +2492,12 @@ async function runBrowserModeInternal(
               isolatedTargetId,
               logger,
               chromeHost,
-              { background: config.noFocus, hideWindow: config.hideWindow && !config.headless },
+              { background: config.noFocus },
             ),
           );
         if (!safeToClose) {
           logger(
-            `[browser] Leaving browser tab open because Chrome has no replacement page target.`,
+            `[browser] Leaving completed browser tab open because Chrome has no replacement page target.`,
           );
           return;
         }
@@ -2532,7 +2509,6 @@ async function runBrowserModeInternal(
             chromeHost,
             {
               background: config.noFocus,
-              hideWindow: config.hideWindow && !config.headless,
             },
           );
           if (!replacementTargetId) {
@@ -2818,7 +2794,6 @@ export async function acquireManualLoginChromeForRun(
     const reusedChrome = await maybeReuse(userDataDir, logger, {
       waitForPortMs: config.reuseChromeWaitMs,
       chromePath: config.chromePath,
-      expectedProfileDirectory: DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
     });
     const chrome =
       reusedChrome ??
@@ -2837,11 +2812,6 @@ export async function acquireManualLoginChromeForRun(
       await writeDevToolsActivePort(userDataDir, chrome.port);
       if (!reusedChrome && chrome.pid) {
         await writeChromePid(userDataDir, chrome.pid);
-        await writeChromeProfileIdentity(
-          userDataDir,
-          chrome.pid,
-          DEFAULT_MANUAL_LOGIN_CHROME_PROFILE,
-        );
       }
     }
 
@@ -2883,8 +2853,6 @@ async function runRemoteBrowserMode(
   let researchPlan: BrowserResearchPlanMetadata | undefined;
   let attachedExistingTab = false;
   let ownsTarget = true;
-  let navigationStarted = false;
-  let preserveBrowserOnError = false;
   let conversationUrlMonitor: ConversationUrlMonitor | null = null;
   const runtimeHintCb = options.runtimeHintCb;
   const emitRuntimeHint = async () => {
@@ -3063,8 +3031,6 @@ async function runRemoteBrowserMode(
       ],
     });
 
-    // Preserve possible restored drafts and responses from the first navigation.
-    navigationStarted = true;
     if (config.resumeConversationUrl) {
       await navigateToChatGPT(Page, Runtime, config.resumeConversationUrl, logger);
     } else if (!attachedExistingTab) {
@@ -3072,15 +3038,12 @@ async function runRemoteBrowserMode(
     }
     await ensureNotBlocked(Runtime, config.headless, logger);
     await ensureLoggedIn(Runtime, logger, { remoteSession: true });
+    await ensurePromptReady(Runtime, config.inputTimeoutMs, logger);
     if (config.resumeConversationUrl) {
-      await prepareResumedConversation(
-        Runtime,
-        logger,
-        config.resumeConversationUrl,
-        config.inputTimeoutMs,
-      );
-    } else {
-      await ensurePromptReady(Runtime, config.inputTimeoutMs, logger);
+      await waitForResumedConversationHydration(Runtime, config.inputTimeoutMs, logger, {
+        requirePriorTurns: true,
+        expectedConversationUrl: config.resumeConversationUrl,
+      });
     }
     const chatMode = await ensureChatMode(Runtime, Input, config.inputTimeoutMs, logger, {
       resetWorkConversation:
@@ -3112,12 +3075,16 @@ async function runRemoteBrowserMode(
     }
 
     const modelStrategy = config.modelStrategy ?? DEFAULT_MODEL_STRATEGY;
-    if (config.desiredModel && modelStrategy !== "ignore") {
+    if (
+      config.desiredModel &&
+      modelStrategy !== "ignore" &&
+      (!config.resumeConversationUrl || modelStrategy === "strict")
+    ) {
       modelSelectionEvidence = await withRetries(
         () =>
           ensureModelSelection(Runtime, config.desiredModel as string, logger, modelStrategy, {
             implicitDefault: config.modelIsImplicitDefault,
-            observeOnly: Boolean(config.resumeConversationUrl) && modelStrategy === "strict",
+            observeOnly: Boolean(config.resumeConversationUrl),
           }),
         {
           retries: 2,
@@ -3135,12 +3102,16 @@ async function runRemoteBrowserMode(
       logger(
         `Prompt textarea ready (after model switch, ${promptText.length.toLocaleString()} chars queued)`,
       );
-    } else if (modelStrategy === "ignore") {
+    } else if (modelStrategy === "ignore" || config.resumeConversationUrl) {
       modelSelectionEvidence = buildSkippedModelSelectionEvidence(
         config.desiredModel,
         modelStrategy,
       );
-      logger("Model picker: skipped (strategy=ignore)");
+      logger(
+        config.resumeConversationUrl
+          ? "Model picker: skipped (resumed conversation)"
+          : "Model picker: skipped (strategy=ignore)",
+      );
     }
     const deepResearch = config.researchMode === "deep";
     if (shouldApplyThinkingTimeSelection(config)) {
@@ -3806,7 +3777,6 @@ async function runRemoteBrowserMode(
     const socketClosed = connectionClosedUnexpectedly || isWebSocketClosureError(normalizedError);
     connectionClosedUnexpectedly = connectionClosedUnexpectedly || socketClosed;
 
-    preserveBrowserOnError = shouldPreserveBrowserOnError(normalizedError, config.headless);
     if (!socketClosed) {
       // The run's tab is kept after a failed run, so the user can finish the check there.
       if (isCloudflareChallengeError(normalizedError) && config.noFocus && !config.headless)
@@ -3857,8 +3827,6 @@ async function runRemoteBrowserMode(
         runStatus,
         ownsTarget,
         keepBrowser: keepRemoteBrowser,
-        failedBeforeNavigation:
-          !navigationStarted && !connectionClosedUnexpectedly && !preserveBrowserOnError,
         closeOwnedTabOnComplete: options.closeOwnedTabOnComplete,
         closeOwnedTabOnCancel: options.closeOwnedTabOnCancel,
       });
@@ -3926,7 +3894,6 @@ export const __test__ = {
   isImageOnlyUiChromeText,
   listIgnoredRemoteChromeFlags,
   normalizeAuthenticatedModelSelectionError,
-  prepareResumedConversation,
   pollGeneratedImageOrTextAssistantResponse,
   resolveManualLoginWaitMs,
   shouldApplyThinkingTimeSelection,

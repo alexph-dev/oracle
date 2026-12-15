@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { describe, expect, test, vi } from "vitest";
 import { resumeBrowserSession, __test__ } from "../../src/browser/reattach.js";
 import * as chromeLifecycle from "../../src/browser/chromeLifecycle.js";
@@ -107,20 +107,17 @@ describe("resumeBrowserSession", () => {
       answerMarkdown: "recovered",
     }));
     try {
-      await expect(
-        resumeBrowserSession(
-          {
-            chromePort: 9222,
-            chromeBrowserWSEndpoint: "ws://127.0.0.1:9222/devtools/browser/approval-fixture",
-            chromeTargetId: "saved-tab",
-            tabUrl: "https://chatgpt.com/c/saved",
-          },
-          { approvalWaitMs: 300_000 },
-          logger,
-          { recoverSession },
-        ),
-      ).rejects.toThrow("synthetic stop after attach");
-      expect(recoverSession).not.toHaveBeenCalled();
+      await resumeBrowserSession(
+        {
+          chromePort: 9222,
+          chromeBrowserWSEndpoint: "ws://127.0.0.1:9222/devtools/browser/approval-fixture",
+          chromeTargetId: "saved-tab",
+          tabUrl: "https://chatgpt.com/c/saved",
+        },
+        { approvalWaitMs: 300_000 },
+        logger,
+        { recoverSession },
+      );
       expect(list).toHaveBeenCalledWith(
         expect.objectContaining({ approvalWaitMs: 300_000, logger }),
       );
@@ -141,13 +138,10 @@ describe("resumeBrowserSession", () => {
   });
 
   test.each([true, false])(
-    "reattaches the discovered tab with the saved noFocus=%s policy without recovery on attach error",
+    "creates a reattach tab in the background only when the session saved noFocus=%s",
     async (noFocus) => {
-      const list = vi
-        .spyOn(chromeLifecycle, "listRemoteChromeTargets")
-        .mockResolvedValue([
-          { targetId: "saved-tab", type: "page", url: "https://chatgpt.com/c/saved" },
-        ]);
+      // No saved tab is listed, so reattach must create one through the browser socket.
+      const list = vi.spyOn(chromeLifecycle, "listRemoteChromeTargets").mockResolvedValue([]);
       const connect = vi
         .spyOn(chromeLifecycle, "connectToRemoteChromeTarget")
         .mockRejectedValue(new Error("synthetic stop after attach"));
@@ -156,22 +150,19 @@ describe("resumeBrowserSession", () => {
         answerMarkdown: "recovered",
       }));
       try {
-        await expect(
-          resumeBrowserSession(
-            {
-              chromePort: 9222,
-              chromeBrowserWSEndpoint: "ws://127.0.0.1:9222/devtools/browser/no-focus-fixture",
-              tabUrl: "https://chatgpt.com/c/saved",
-            },
-            { noFocus },
-            vi.fn<(message: string) => void>(),
-            { recoverSession },
-          ),
-        ).rejects.toThrow("synthetic stop after attach");
-        expect(recoverSession).not.toHaveBeenCalled();
+        await resumeBrowserSession(
+          {
+            chromePort: 9222,
+            chromeBrowserWSEndpoint: "ws://127.0.0.1:9222/devtools/browser/no-focus-fixture",
+            tabUrl: "https://chatgpt.com/c/saved",
+          },
+          { noFocus },
+          vi.fn<(message: string) => void>(),
+          { recoverSession },
+        );
         expect(connect).toHaveBeenCalledOnce();
         const options = connect.mock.calls[0]?.[3];
-        expect(options?.targetId).toBe("saved-tab");
+        expect(options?.targetId).toBeUndefined();
         if (noFocus) expect(options).toMatchObject({ background: true });
         else expect(options).not.toHaveProperty("background");
       } finally {
@@ -469,191 +460,61 @@ describe("resumeBrowserSession", () => {
     );
   });
 
-  test.each(["enable", "ping", "hydration", "response", "markdown", "research"])(
-    "preserves an existing tab when %s fails and closes the attached client",
-    async (stage) => {
-      const failure = new Error(`saved conversation ${stage} failed`);
-      const runtime = {
-        chromePort: 51559,
-        chromeHost: "127.0.0.1",
-        chromeTargetId: "target-1",
-        tabUrl: "https://chatgpt.com/c/abc",
-      };
-      const listTargets = vi.fn(async () => {
-        return [{ targetId: "target-1", type: "page", url: runtime.tabUrl }] satisfies FakeTarget[];
-      }) as unknown as () => Promise<FakeTarget[]>;
-      const evaluate = vi.fn(async ({ expression }: { expression: string }) => {
-        if (expression === "location.href") {
-          return { result: { value: runtime.tabUrl } };
-        }
-        if (expression === "1+1") {
-          if (stage === "ping") throw failure;
-          return { result: { value: 2 } };
-        }
-        return { result: { value: null } };
-      });
-      const close = vi.fn(async () => {});
-      const connect = vi.fn(
-        async () =>
-          ({
-            Runtime: {
-              enable: vi.fn(() => {
-                if (stage === "enable") throw failure;
-              }),
-              evaluate,
-            },
-            DOM: { enable: vi.fn() },
-            close,
-          }) satisfies FakeClient,
-      ) as unknown as (options?: unknown) => Promise<ChromeClient>;
-      const waitForAssistantResponse = vi.fn(async () => {
-        if (stage === "response") throw failure;
-        return {
-          text: "captured answer",
-          html: "",
-          meta: { messageId: "m1", turnId: "conversation-turn-1" },
-        };
-      });
-      const waitForConversationHydration = vi.fn(async () => {
-        if (stage === "hydration") throw failure;
-        return 2;
-      });
-      const captureAssistantMarkdown = vi.fn(async () => {
-        if (stage === "markdown") throw failure;
-        return "captured markdown";
-      });
-      const waitForDeepResearchCompletion = vi.fn(async () => {
-        throw failure;
-      });
-      const recoverSession = vi.fn(async () => ({
-        answerText: "fallback",
-        answerMarkdown: "fallback-md",
-      }));
-      const logger = vi.fn() as BrowserLogger;
-
-      await expect(
-        resumeBrowserSession(
-          runtime,
-          stage === "research" ? { researchMode: "deep" } : {},
-          logger,
-          {
-            listTargets,
-            connect,
-            waitForAssistantResponse,
-            waitForConversationHydration,
-            captureAssistantMarkdown,
-            waitForDeepResearchCompletion,
-            recoverSession,
-          },
-        ),
-      ).rejects.toBe(failure);
-
-      expect(close).toHaveBeenCalledOnce();
-      if (["enable", "ping", "hydration", "research"].includes(stage)) {
-        expect(waitForAssistantResponse).not.toHaveBeenCalled();
+  test("closes the attached client before falling back to recovery", async () => {
+    const runtime = {
+      chromePort: 51559,
+      chromeHost: "127.0.0.1",
+      chromeTargetId: "target-1",
+      tabUrl: "https://chatgpt.com/c/abc",
+    };
+    const listTargets = vi.fn(async () => {
+      return [{ targetId: "target-1", type: "page", url: runtime.tabUrl }] satisfies FakeTarget[];
+    }) as unknown as () => Promise<FakeTarget[]>;
+    const evaluate = vi.fn(async ({ expression }: { expression: string }) => {
+      if (expression === "location.href") {
+        return { result: { value: runtime.tabUrl } };
       }
-      expect(recoverSession).not.toHaveBeenCalled();
-    },
-  );
-
-  test.each(["stale port", "missing endpoint", "explicit profile root"])(
-    "refreshes the profile endpoint before reattach with %s",
-    async (savedEndpoint) => {
-      const profileDir = await mkdtemp(path.join(os.tmpdir(), "oracle-reattach-port-"));
-      const endpoint = "ws://127.0.0.1:57913/devtools/browser/current";
-      const tabUrl = "https://chatgpt.com/c/saved";
-      const recoverSession = vi.fn(async () => ({
-        answerText: "fallback",
-        answerMarkdown: "fallback",
-      }));
-      const list = vi
-        .spyOn(chromeLifecycle, "listRemoteChromeTargets")
-        .mockResolvedValue([{ targetId: "saved-tab", type: "page", url: tabUrl }]);
-      const connect = vi.fn(async () => ({
-        Runtime: {
-          enable: vi.fn(),
-          evaluate: vi.fn(async ({ expression }: { expression: string }) => ({
-            result: { value: expression === "location.href" ? tabUrl : 2 },
-          })),
-        },
-        close: vi.fn(async () => {}),
-      })) as unknown as (options?: unknown) => Promise<ChromeClient>;
-      try {
-        await writeFile(
-          path.join(profileDir, "DevToolsActivePort"),
-          "57913\n/devtools/browser/current\n",
-        );
-        const result = await resumeBrowserSession(
-          {
-            ...(savedEndpoint === "explicit profile root"
-              ? { chromeProfileRoot: profileDir, userDataDir: path.join(profileDir, "unused") }
-              : { userDataDir: profileDir }),
-            ...(savedEndpoint === "missing endpoint" ? {} : { chromePort: 12345 }),
-            chromeTargetId: "saved-tab",
-            tabUrl,
-          },
-          {},
-          vi.fn<(message: string) => void>(),
-          {
-            connect,
-            recoverSession,
-            waitForConversationHydration: vi.fn(async () => 2),
-            waitForAssistantResponse: vi.fn(async () => ({ text: "saved answer", meta: {} })),
-            captureAssistantMarkdown: vi.fn(async () => "saved answer"),
-          },
-        );
-        expect(result.answerText).toBe("saved answer");
-        expect(result.captureTarget).toMatchObject({ port: 57913, targetId: "saved-tab" });
-        expect(list).toHaveBeenCalledWith(
-          expect.objectContaining({ port: 57913, browserWSEndpoint: endpoint }),
-        );
-        expect(connect).toHaveBeenCalledWith(
-          expect.objectContaining({ target: endpoint, targetId: "saved-tab" }),
-        );
-        expect(recoverSession).not.toHaveBeenCalled();
-      } finally {
-        list.mockRestore();
-        await rm(profileDir, { recursive: true, force: true });
+      if (expression === "1+1") {
+        return { result: { value: 2 } };
       }
-    },
-  );
+      return { result: { value: null } };
+    });
+    const close = vi.fn(async () => {});
+    const connect = vi.fn(
+      async () =>
+        ({
+          Runtime: { enable: vi.fn(), evaluate },
+          DOM: { enable: vi.fn() },
+          close,
+        }) satisfies FakeClient,
+    ) as unknown as (options?: unknown) => Promise<ChromeClient>;
+    const waitForAssistantResponse = vi.fn(async () => ({
+      text: "must not be captured from an unhydrated shell",
+      html: "",
+      meta: { messageId: "m1", turnId: "conversation-turn-1" },
+    }));
+    const waitForConversationHydration = vi.fn(async () => {
+      throw new Error("saved conversation did not hydrate");
+    });
+    const recoverSession = vi.fn(async () => ({
+      answerText: "fallback",
+      answerMarkdown: "fallback-md",
+    }));
+    const logger = vi.fn() as BrowserLogger;
 
-  test.each(["no targets", "connection refused", "discovery error"])(
-    "recovers only confirmed absence during %s",
-    async (scenario) => {
-      const failure = Object.assign(new Error("discovery failed"), {
-        code: scenario === "connection refused" ? "ECONNREFUSED" : "ETIMEDOUT",
-      });
-      const recoverSession = vi.fn(async () => ({
-        answerText: "recovered",
-        answerMarkdown: "recovered",
-      }));
-      const connect = vi.fn(async () => {
-        throw new Error("no discovered target to attach");
-      });
-      const execution = resumeBrowserSession(
-        { chromePort: 9222 },
-        {},
-        vi.fn<(message: string) => void>(),
-        {
-          listTargets: vi.fn(async () => {
-            if (scenario === "no targets") return [];
-            throw failure;
-          }),
-          connect,
-          recoverSession,
-        },
-      );
-      if (scenario === "discovery error") {
-        await expect(execution).rejects.toBe(failure);
-        expect(recoverSession).not.toHaveBeenCalled();
-      } else {
-        await expect(execution).resolves.toMatchObject({ answerText: "recovered" });
-        expect(recoverSession).toHaveBeenCalledOnce();
-      }
-      expect(connect).not.toHaveBeenCalled();
-    },
-  );
+    const result = await resumeBrowserSession(runtime, {}, logger, {
+      listTargets,
+      connect,
+      waitForAssistantResponse,
+      waitForConversationHydration,
+      recoverSession,
+    });
+
+    expect(result.answerText).toBe("fallback");
+    expect(close).toHaveBeenCalledOnce();
+    expect(waitForAssistantResponse).not.toHaveBeenCalled();
+    expect(recoverSession).toHaveBeenCalled();
+  });
 });
 
 describe("reattach helpers", () => {
@@ -768,68 +629,54 @@ describe("reattach helpers", () => {
 });
 
 describe("manual-login cookie sync recovery", () => {
-  test.each([false, true])(
-    "invokes cookie sync while reopening a synchronized manual-login profile (hidden=%s)",
-    async (hideWindow) => {
-      const profileDir = await mkdtemp(path.join(os.tmpdir(), "oracle-reattach-cookie-sync-"));
-      try {
-        const expected = new Error("stop after cookie sync");
-        const kill = vi.fn(async () => {});
-        const close = vi.fn(async () => {});
-        const launchChrome = vi.fn(async () => ({ port: 9222, kill }));
-        const connectToChrome = vi.fn(async (_port, _logger, _host, hiddenTarget) => {
-          if (hideWindow && process.platform === "darwin" && !hiddenTarget) {
-            throw new Error("No inspectable targets after --no-startup-window");
-          }
-          return {
-            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-            Network: {},
-            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-            Page: {},
-            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-            Runtime: { enable: vi.fn() },
-            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-            DOM: { enable: vi.fn() },
-            // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
-            Target: {},
-            Browser: {
-              getWindowForTarget: vi.fn(async () => ({ windowId: 1 })),
-              getWindowBounds: vi.fn(async () => ({ bounds: { windowState: "minimized" } })),
-              setWindowBounds: vi.fn(async () => {}),
-            },
-            close,
-          };
-        });
-        const syncCookies = vi.fn(async () => {
-          throw expected;
-        });
-        const logger = vi.fn() as BrowserLogger;
+  test("invokes cookie sync while reopening an explicitly synchronized manual-login profile", async () => {
+    const profileDir = await mkdtemp(path.join(os.tmpdir(), "oracle-reattach-cookie-sync-"));
+    try {
+      const expected = new Error("stop after cookie sync");
+      const kill = vi.fn(async () => {});
+      const close = vi.fn(async () => {});
+      const launchChrome = vi.fn(async () => ({ port: 9222, kill }));
+      const connectToChrome = vi.fn(async () => ({
+        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+        Network: {},
+        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+        Page: {},
+        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+        Runtime: { enable: vi.fn() },
+        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+        DOM: { enable: vi.fn() },
+        // biome-ignore lint/style/useNamingConvention: mirrors DevTools protocol domain names
+        Target: {},
+        close,
+      }));
+      const syncCookies = vi.fn(async () => {
+        throw expected;
+      });
+      const logger = vi.fn() as BrowserLogger;
 
-        await expect(
-          resumeBrowserSession(
-            { tabUrl: "https://chatgpt.com/c/abc" },
-            {
-              manualLogin: true,
-              manualLoginProfileDir: profileDir,
-              hideWindow,
-              cookieSync: true,
-              manualLoginCookieSync: true,
-            },
-            logger,
-            {
-              launchChrome: launchChrome as never,
-              connectToChrome: connectToChrome as never,
-              syncCookies: syncCookies as never,
-            },
-          ),
-        ).rejects.toBe(expected);
+      await expect(
+        resumeBrowserSession(
+          { tabUrl: "https://chatgpt.com/c/abc" },
+          {
+            manualLogin: true,
+            manualLoginProfileDir: profileDir,
+            cookieSync: true,
+            manualLoginCookieSync: true,
+          },
+          logger,
+          {
+            launchChrome: launchChrome as never,
+            connectToChrome: connectToChrome as never,
+            syncCookies: syncCookies as never,
+          },
+        ),
+      ).rejects.toBe(expected);
 
-        expect(syncCookies).toHaveBeenCalledOnce();
-        expect(close).toHaveBeenCalledOnce();
-        expect(kill).toHaveBeenCalledOnce();
-      } finally {
-        await rm(profileDir, { recursive: true, force: true });
-      }
-    },
-  );
+      expect(syncCookies).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+      expect(kill).toHaveBeenCalledOnce();
+    } finally {
+      await rm(profileDir, { recursive: true, force: true });
+    }
+  });
 });

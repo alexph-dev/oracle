@@ -17,7 +17,7 @@ vi.mock("../../src/browser/chromeLifecycle.js", async (importOriginal) => ({
   closeTab: closeTabMock,
   ensureChromePageTargetAfterClose: ensurePageMock,
   positionChromeWindowOnscreen: onscreenMock,
-  minimizeChromeWindow: vi.fn(async () => undefined),
+  positionChromeWindowOffscreen: vi.fn(async () => undefined),
   registerTerminationHooks: vi.fn(() => () => undefined),
 }));
 vi.mock("../../src/browser/pageActions.js", async (importOriginal) => ({
@@ -101,7 +101,7 @@ const run = async (
               // No Chrome to reuse; skip the wait for one.
               reuseChromeWaitMs: 0,
             }
-          : { noFocus, hideWindow, manualLogin: false, cookieSync: false },
+          : { noFocus, manualLogin: false, cookieSync: false },
         log: (line) => logs.push(line),
       }),
     ).rejects.toThrow("stop-at-first-click");
@@ -209,7 +209,7 @@ describe("runBrowserProjectSources no-focus setup", () => {
           "sources-tab",
           expect.any(Function),
           "127.0.0.1",
-          { background: true, hideWindow: false },
+          { background: true },
         );
       } else {
         expect(ensurePageMock).not.toHaveBeenCalled();
@@ -222,21 +222,12 @@ describe("runBrowserProjectSources no-focus setup", () => {
   );
 
   test.each([true, false])(
-    "keeps a hidden window minimized during sign-in with noFocus=%s",
+    "moves a hidden window on-screen for sign-in only when noFocus=%s",
     async (noFocus) => {
-      const { events } = await run(noFocus, "ok", true, true);
-      expect(onscreenMock).not.toHaveBeenCalled();
-      expect(events).toEqual(["focusEmulation", "firstTrustedClick"]);
+      // Hide-window setup moves the window off-screen; only the sign-in wait brings it back.
+      await run(noFocus, "ok", true, true);
+      expect(onscreenMock).toHaveBeenCalledTimes(noFocus ? 1 : 0);
     },
     15_000,
-  );
-
-  test.each([true, false])(
-    "does not activate a hidden window when focus emulation fails with noFocus=%s",
-    async (noFocus) => {
-      const { events, logs } = await run(noFocus, "fails", false, true);
-      expect(events).toEqual(["focusEmulation", "firstTrustedClick"]);
-      expect(logs.some((line) => line.includes("will bring Chrome to the front"))).toBe(false);
-    },
   );
 });

@@ -104,6 +104,7 @@ describe("openGeminiBrowserSession", () => {
         await import("../../src/gemini-web/browserSessionManager.js");
       const browserConfig = {
         attachRunning,
+        hideWindow: true,
         remoteChrome: { host: endpoint.host, port: endpoint.port },
         approvalWaitMs: 60_000,
       };
@@ -122,7 +123,7 @@ describe("openGeminiBrowserSession", () => {
         expect.any(Function),
         "about:blank",
         endpoint.browserWSEndpoint,
-        { approvalWaitMs: 60_000, fallbackToDefault: false },
+        { approvalWaitMs: 60_000, fallbackToDefault: false, background: true },
       );
       expect(readDevToolsPort).not.toHaveBeenCalled();
       expect(launchChrome).not.toHaveBeenCalled();
@@ -152,7 +153,7 @@ describe("openGeminiBrowserSession", () => {
         expect.any(Function),
         undefined,
         undefined,
-        { hideWindow: false },
+        { background: false },
       );
       await session.close();
     },
@@ -177,7 +178,7 @@ describe("openGeminiBrowserSession", () => {
         expect.any(Function),
         undefined,
         undefined,
-        { hideWindow },
+        { background: hideWindow },
       );
       expect(session.profileDir).toBe(explicitDir);
       expect(launchChrome).toHaveBeenCalledWith(

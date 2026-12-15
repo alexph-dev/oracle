@@ -16,7 +16,7 @@ import type { BrowserLogger, ChromeClient } from "./types.js";
 import {
   launchChrome,
   connectToChrome,
-  minimizeChromeWindow,
+  positionChromeWindowOffscreen,
   positionChromeWindowOnscreen,
   connectToRemoteChromeTarget,
   listRemoteChromeTargets,
@@ -111,13 +111,13 @@ async function resumeBrowserSessionInternal(
     await close?.().catch(() => undefined);
   };
 
-  const liveRuntime = (await refreshAttachRuntime(runtime).catch(() => runtime)) ?? runtime;
-  if (!liveRuntime.chromePort && !liveRuntime.chromeBrowserWSEndpoint) {
+  if (!runtime.chromePort && !runtime.chromeBrowserWSEndpoint) {
     logger("No running Chrome detected; reopening browser to locate the session.");
     return recoverSession(runtime, config);
   }
 
   try {
+    const liveRuntime = (await refreshAttachRuntime(runtime).catch(() => runtime)) ?? runtime;
     const host = liveRuntime.chromeHost ?? "127.0.0.1";
     const port =
       liveRuntime.chromePort ?? inferPortFromBrowserWSEndpoint(liveRuntime.chromeBrowserWSEndpoint);
@@ -134,24 +134,8 @@ async function resumeBrowserSessionInternal(
           logger,
           signal: deps.signal,
         })) as TargetInfoLite[]);
-    let targetList: TargetInfoLite[];
-    try {
-      targetList = await cancellation.call(listTargets);
-    } catch (error) {
-      cancellation.check();
-      // Refusal at the refreshed endpoint establishes absence. Approval, timeout,
-      // and read failures do not establish that it is safe to open another tab.
-      if (error && typeof error === "object" && "code" in error && error.code === "ECONNREFUSED") {
-        logger("Chrome endpoint is no longer listening; reopening browser to locate the session.");
-        return recoverSession(liveRuntime, config);
-      }
-      throw error;
-    }
+    const targetList = (await cancellation.call(listTargets)) as TargetInfoLite[];
     const target = pickTarget(targetList, liveRuntime);
-    if (!target) {
-      logger("No Chrome targets remain; reopening browser to locate the session.");
-      return recoverSession(liveRuntime, config);
-    }
     const connection = await cancellation.acquire(
       () =>
         browserWSEndpoint && !deps.connect
@@ -320,20 +304,21 @@ async function resumeBrowserSessionInternal(
       throw new BrowserRunCancelledError();
     }
     const message = error instanceof Error ? error.message : String(error);
-    logger(`Existing Chrome reattach failed (${message}); preserving browser for a later retry.`);
-    throw error;
+    logger(
+      `Existing Chrome reattach failed (${message}); reopening browser to locate the session.`,
+    );
+    return recoverSession(runtime, config);
   }
 }
 
 async function refreshAttachRuntime(
   runtime: BrowserRuntimeMetadata,
 ): Promise<BrowserRuntimeMetadata | null> {
-  const profileRoot = runtime.chromeProfileRoot ?? runtime.userDataDir;
-  if (!profileRoot) {
+  if (!runtime.chromeProfileRoot) {
     return runtime;
   }
   const host = runtime.chromeHost ?? "127.0.0.1";
-  const activePort = await readDevToolsActivePortInfo(profileRoot, {
+  const activePort = await readDevToolsActivePortInfo(runtime.chromeProfileRoot, {
     host,
   });
   if (!activePort) {
@@ -416,13 +401,7 @@ async function resumeBrowserSessionViaNewChrome(
   let rawClient: Awaited<ReturnType<typeof connectToLaunchedChrome>>;
   try {
     rawClient = await cancellation.acquire(
-      () =>
-        connectToLaunchedChrome(
-          chrome.port,
-          logger,
-          chromeHost,
-          resolved.hideWindow && !resolved.headless,
-        ),
+      () => connectToLaunchedChrome(chrome.port, logger, chromeHost),
       (lateClient) => lateClient.close(),
     );
   } catch (error) {
@@ -463,7 +442,7 @@ async function resumeBrowserSessionViaNewChrome(
       await DOM.enable();
     }
     if (!resolved.headless && resolved.hideWindow) {
-      await minimizeChromeWindow(client, userDataDir, logger);
+      await positionChromeWindowOffscreen(client, userDataDir, logger);
     } else if (!resolved.headless) {
       await positionChromeWindowOnscreen(client, userDataDir, logger);
     }

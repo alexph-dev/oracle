@@ -246,31 +246,6 @@ describe("profileState", () => {
     expect(Math.abs((startedAt ?? 0) - (Date.now() - process.uptime() * 1000))).toBeLessThan(2000);
   });
 
-  test("verifies a recorded Chrome subprofile without platform process discovery", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "oracle-profile-identity-"));
-    try {
-      await profileState.writeChromeProfileIdentity(dir, process.pid, "Default");
-      await expect(
-        profileState.verifyChromeProfileIdentity({
-          userDataDir: dir,
-          expectedProfileDirectory: "Default",
-          pid: process.pid,
-          discovered: null,
-        }),
-      ).resolves.toEqual({ ok: true });
-      await expect(
-        profileState.verifyChromeProfileIdentity({
-          userDataDir: dir,
-          expectedProfileDirectory: "Profile 1",
-          pid: process.pid,
-          discovered: null,
-        }),
-      ).resolves.toMatchObject({ ok: false });
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
   test("keeps process identity stable when the wall clock is corrected", async () => {
     const before = await profileState.readProcessStartTimeMs(process.pid);
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
@@ -294,22 +269,6 @@ describe("profileState", () => {
     ).toEqual({
       pid: 456,
       port: 64305,
-      profileDirectory: null,
-    });
-  });
-
-  test("reads the selected Chrome subprofile from a running process", () => {
-    const dir = "/Users/example/.oracle/browser-profile";
-    const processList = `
-      456 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --remote-debugging-port=64305 --user-data-dir=${dir} --profile-directory=Profile 1 about:blank
-    `;
-
-    expect(
-      profileState.findChromeDebugTargetForProfileFromProcessListForTest(processList, dir),
-    ).toEqual({
-      pid: 456,
-      port: 64305,
-      profileDirectory: "Profile 1",
     });
   });
 });

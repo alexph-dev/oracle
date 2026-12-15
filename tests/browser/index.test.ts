@@ -134,45 +134,6 @@ describe("shouldPreserveBrowserOnErrorForTest", () => {
   });
 });
 
-describe("resumed conversation preparation", () => {
-  test("hydrates the exact prior turns before unarchive and prompt readiness", async () => {
-    const calls: string[] = [];
-    const runtime = {} as never;
-    const logger = vi.fn() as never;
-    const waitForHydration = vi.fn(async (_runtime, _timeout, _logger, options) => {
-      calls.push(options.requirePromptReady ? "settled" : "hydrated");
-      return 2;
-    });
-    const ensureUnarchived = vi.fn(async () => {
-      calls.push("unarchived");
-    });
-    const ensureReady = vi.fn(async () => {
-      calls.push("ready");
-    });
-
-    await __test__.prepareResumedConversation(
-      runtime,
-      logger,
-      "https://chatgpt.com/c/abc",
-      60_000,
-      { waitForHydration, ensureUnarchived, ensureReady },
-    );
-
-    expect(calls).toEqual(["hydrated", "unarchived", "settled"]);
-    expect(waitForHydration).toHaveBeenNthCalledWith(1, runtime, 60_000, logger, {
-      requirePriorTurns: true,
-      requirePromptReady: false,
-      expectedConversationUrl: "https://chatgpt.com/c/abc",
-    });
-    expect(waitForHydration).toHaveBeenNthCalledWith(2, runtime, 60_000, logger, {
-      ensurePromptReady: ensureReady,
-      requirePriorTurns: true,
-      requirePromptReady: true,
-      expectedConversationUrl: "https://chatgpt.com/c/abc",
-    });
-  });
-});
-
 describe("authenticated model-selection errors", () => {
   test("preserves picker diagnostics without adding cookie guidance", () => {
     const error = new BrowserAutomationError(
@@ -454,13 +415,14 @@ describe("browser run target cleanup", () => {
 });
 
 describe("manual-login profile setup gate", () => {
-  test("announces missing login before retrying", async () => {
+  test("announces missing login and reveals the window before retrying", async () => {
     const evaluate = vi
       .fn()
       .mockResolvedValueOnce({ result: { value: { ok: false, domLoginCta: true } } })
       .mockResolvedValueOnce({ result: { value: { clicked: false, reason: "not-found" } } })
       .mockResolvedValue({ result: { value: { ok: true } } });
     const logger = vi.fn();
+    const onLoginRequired = vi.fn(async () => {});
     await __test__.waitForLogin({
       runtime: { evaluate } as never,
       logger,
@@ -468,7 +430,9 @@ describe("manual-login profile setup gate", () => {
       manualLogin: true,
       timeoutMs: 5000,
       keepBrowser: false,
+      onLoginRequired,
     });
+    expect(onLoginRequired).toHaveBeenCalledOnce();
     expect(logger).toHaveBeenCalledWith(expect.stringContaining("[browser] Manual login required"));
   });
 

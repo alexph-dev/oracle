@@ -1,14 +1,12 @@
 import type { LaunchedChrome } from "chrome-launcher";
 import type { BrowserLogger } from "./types.js";
 import { formatElapsed } from "../oracle/format.js";
-import { BrowserAutomationError } from "../oracle/errors.js";
 import { delay } from "./utils.js";
 import {
   cleanupStaleProfileState,
   findRunningChromeDebugTargetForProfile,
   readChromePid,
   readDevToolsPort,
-  verifyChromeProfileIdentity,
   verifyDevToolsReachable,
   writeChromePid,
   writeDevToolsActivePort,
@@ -21,8 +19,6 @@ export async function maybeReuseRunningChrome(
     waitForPortMs?: number;
     probe?: typeof verifyDevToolsReachable;
     chromePath?: string | null;
-    expectedProfileDirectory?: string;
-    findRunning?: typeof findRunningChromeDebugTargetForProfile;
   } = {},
 ): Promise<LaunchedChrome | null> {
   const waitForPortMs = Math.max(0, options.waitForPortMs ?? 0);
@@ -37,10 +33,8 @@ export async function maybeReuseRunningChrome(
   }
   let pid = await readChromePid(userDataDir);
   let discoveredPort = false;
-  const discovered = await (options.findRunning ?? findRunningChromeDebugTargetForProfile)(
-    userDataDir,
-  );
   if (!port) {
+    const discovered = await findRunningChromeDebugTargetForProfile(userDataDir);
     if (!discovered) {
       if (pid) {
         logger(
@@ -67,13 +61,6 @@ export async function maybeReuseRunningChrome(
     return null;
   }
 
-  await assertReusableChromeProfileIdentity({
-    userDataDir,
-    expectedProfileDirectory: options.expectedProfileDirectory,
-    pid,
-    discovered,
-  });
-
   if (discoveredPort) {
     await writeDevToolsActivePort(userDataDir, port);
     if (pid) await writeChromePid(userDataDir, pid);
@@ -96,29 +83,4 @@ export async function maybeReuseRunningChrome(
     kill: async () => {},
     process: undefined,
   } as unknown as LaunchedChrome;
-}
-
-async function assertReusableChromeProfileIdentity({
-  userDataDir,
-  expectedProfileDirectory,
-  pid,
-  discovered,
-}: {
-  userDataDir: string;
-  expectedProfileDirectory?: string;
-  pid: number | null;
-  discovered: Awaited<ReturnType<typeof findRunningChromeDebugTargetForProfile>>;
-}): Promise<void> {
-  if (!expectedProfileDirectory) return;
-  const identity = await verifyChromeProfileIdentity({
-    userDataDir,
-    expectedProfileDirectory,
-    pid,
-    discovered,
-  });
-  if (identity.ok) return;
-  throw new BrowserAutomationError(
-    `Running Chrome for ${userDataDir} has unverified profile identity (${identity.reason}); expected ${expectedProfileDirectory}. Close that Oracle Chrome after active reviews finish, then retry.`,
-    { stage: "profile-identity" },
-  );
 }

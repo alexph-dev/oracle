@@ -35,7 +35,7 @@ describe("browser control plan", () => {
   test("describes hidden and remote modes distinctly", () => {
     const hidden = describeBrowserControlPlan({ hideWindow: true });
     expect(hidden.mode).toBe("hidden-window");
-    expect(hidden.guidance.join(" ")).toContain("minimized");
+    expect(hidden.guidance.join(" ")).toContain("off-screen");
     expect(
       describeBrowserControlPlan({ remoteChrome: { host: "127.0.0.1", port: 9222 } }).mode,
     ).toBe("remote-chrome");
@@ -73,27 +73,13 @@ describe("browser control plan", () => {
       const output = formatBrowserControlPlan(plan, "browser").join("\n");
       expect(plan).toMatchObject({ launchesChrome: true, mayFocusWindow: false });
       expect(output).toContain("keeps Chrome in the background");
-      expect(output).toContain(
-        config.hideWindow && process.platform === "darwin"
-          ? "minimized Chrome windows without activation"
-          : "opens its tab in a background window",
-      );
+      expect(output).toContain("opens its tab in a background window");
       expect(output).not.toContain("may take focus");
     }
     expect(describeBrowserControlPlan({ attachRunning: true, noFocus: true }).mayFocusWindow).toBe(
       false,
     );
   });
-
-  test.skipIf(process.platform !== "darwin").each([false, true])(
-    "hidden launches remain non-activating with noFocus=%s",
-    (noFocus) => {
-      const plan = describeBrowserControlPlan({ hideWindow: true, noFocus });
-      expect(plan.mayFocusWindow).toBe(false);
-      expect(plan.guidance.join(" ")).toContain("minimized Chrome windows without activation");
-      expect(plan.guidance.join(" ")).not.toContain("can still bring it forward");
-    },
-  );
 
   test("describes browser-tab reuse without claiming to open a dedicated tab", () => {
     const plan = describeBrowserControlPlan({

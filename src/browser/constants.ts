@@ -135,5 +135,3 @@ export const RESPONSE_COMPLETE_ANNOUNCEMENTS = [
   "回答が完了しました",
   "回答已完成",
 ];
-// Exact model-radio labels for GPT-6 Astra; effort and variant labels are separate.
-export const LATEST_MODEL_LABELS = ["Latest", "GPT-6", "最新", "최신"] as const;
