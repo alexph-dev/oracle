@@ -510,3 +510,11 @@ describe("gemini-web executor", () => {
     expect(killChrome).not.toHaveBeenCalled();
   });
 });
+
+it("rejects Argon with explicit DOM transport before opening a fresh session", async () => {
+  const { createGeminiWebExecutor } = await import("../../src/gemini-web/executor.js");
+  const execute = createGeminiWebExecutor({ browserMode: "dom" });
+  await expect(execute({ prompt: "Never send this", model: "gemini-4-argon" })).rejects.toThrow(
+    /Argon.*HTTP/i,
+  );
+});

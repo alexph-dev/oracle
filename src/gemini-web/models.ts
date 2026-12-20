@@ -106,7 +106,7 @@ export function resolveGeminiWebModel(
   // API model IDs do not establish Gemini's private web routing headers.
   // Argon keeps its locally verified web route.
   if (
-    (normalized.startsWith("gemini-4-") && normalized !== "gemini-4-argon") ||
+    (/^gemini-(?:4(?:[.-]|$)|5)/.test(normalized) && normalized !== "gemini-4-argon") ||
     ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"].includes(normalized)
   ) {
     throw new Error(

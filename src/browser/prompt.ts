@@ -193,13 +193,15 @@ function resolveBrowserBundleScope(
     bundleRequested,
     rawAttachmentCount,
     textAttachmentCount,
+    additionalAttachmentCount = 0,
   }: {
     bundleRequested: boolean;
     rawAttachmentCount: number;
     textAttachmentCount: number;
+    additionalAttachmentCount?: number;
   },
 ): BrowserBundleScope {
-  const attachmentCount = textAttachmentCount + rawAttachmentCount;
+  const attachmentCount = textAttachmentCount + rawAttachmentCount + additionalAttachmentCount;
   if (attachmentCount === 0) {
     return "none";
   }
@@ -221,7 +223,9 @@ function resolveBrowserBundleScope(
   // Multiple text/source files benefit from a real filesystem tree, so bundle
   // those into one ZIP while leaving any native attachments alongside it.
   if (textAttachmentCount > 1) {
-    return rawAttachmentCount + 1 <= MAX_BROWSER_ATTACHMENTS ? "text-only" : "all";
+    return rawAttachmentCount + additionalAttachmentCount + 1 <= MAX_BROWSER_ATTACHMENTS
+      ? "text-only"
+      : "all";
   }
 
   return attachmentCount > MAX_BROWSER_ATTACHMENTS ? "all" : "none";
@@ -539,16 +543,17 @@ export async function assembleBrowserPrompt(
     .trim();
   const pickerModel = isGeminiPickerModel(runOptions.model);
   const geminiUpload = pickerModel ? process.env.ORACLE_GEMINI_UPLOAD : undefined;
-  const largeGeminiPrompt =
+  const requestedPolicy = runOptions.browserAttachments ?? "auto";
+  const largeGeminiPacket =
     geminiUpload === "auto" && inlineComposerText.length > GEMINI_INLINE_CHAR_BUDGET;
-  const forceGeminiUpload =
-    geminiUpload === "1" ||
-    (largeGeminiPrompt && discoveredFiles.length <= MAX_BROWSER_ATTACHMENTS);
+  const forceGeminiUpload = geminiUpload === "1" || largeGeminiPacket;
   const attachmentsPolicy = forceGeminiUpload
     ? "always"
-    : geminiUpload === "0" || geminiUpload === "auto" || runOptions.browserInlineFiles
+    : geminiUpload === "0" || runOptions.browserInlineFiles
       ? "never"
-      : (runOptions.browserAttachments ?? "auto");
+      : requestedPolicy;
+  const offloadPrompt = largeGeminiPacket && userPrompt.length > GEMINI_INLINE_CHAR_BUDGET;
+  const promptAttachmentCount = offloadPrompt ? 1 : 0;
   if (attachmentsPolicy === "never" && rawUploadAttachments.length > 0) {
     throw new FileValidationError(
       "Raw or binary files cannot be pasted inline when browser attachments are disabled. Use --browser-attachments auto or always.",
@@ -580,18 +585,36 @@ export async function assembleBrowserPrompt(
   const resolvedBundleFormat = resolveBrowserBundleFormat(bundleFormat, {
     hasRawUploadFiles: rawUploadAttachments.length > 0,
   });
-  const bundleScope = forceGeminiUpload
+  const keepIndividualUploads =
+    geminiUpload === "1" ||
+    (largeGeminiPacket &&
+      !bundleRequested &&
+      attachments.length + promptAttachmentCount <= MAX_BROWSER_ATTACHMENTS);
+  const bundleScope = keepIndividualUploads
     ? "none"
     : resolveBrowserBundleScope(resolvedBundleFormat, {
         bundleRequested,
         rawAttachmentCount: rawUploadAttachments.length,
         textAttachmentCount: selectedPlan.attachments.length,
+        additionalAttachmentCount: promptAttachmentCount,
       });
   const shouldBundle = bundleScope !== "none";
+  let promptFilename = "oracle-prompt.txt";
+  if (offloadPrompt) {
+    const reservedNames = new Set(
+      attachments.map((attachment) => path.basename(attachment.path).toLowerCase()),
+    );
+    for (let suffix = 2; reservedNames.has(promptFilename); suffix += 1) {
+      promptFilename = `oracle-prompt-${suffix}.txt`;
+    }
+  }
+  const composerSections = offloadPrompt
+    ? [systemPrompt, `Read the attached ${promptFilename} and follow the instructions in it.`]
+    : baseComposerSections;
   let composerText = (
     !shouldBundle && selectedPlan.inlineBlock
-      ? [...baseComposerSections, selectedPlan.inlineBlock]
-      : baseComposerSections
+      ? [...composerSections, selectedPlan.inlineBlock]
+      : composerSections
   )
     .filter(Boolean)
     .join("\n\n")
@@ -613,10 +636,9 @@ export async function assembleBrowserPrompt(
     attachments.push(...writtenBundle.attachments);
     bundled = writtenBundle.bundled;
     composerText = writtenBundle.composerText;
-  } else {
-    assertAttachmentCount(attachments.length, resolvedBundleFormat);
   }
   try {
+    assertAttachmentCount(attachments.length + promptAttachmentCount, resolvedBundleFormat);
     assertUniqueAttachmentBasenames(attachments, cwd);
 
     const inlineFileCount = shouldBundle ? 0 : selectedPlan.inlineFileCount;
@@ -668,23 +690,16 @@ export async function assembleBrowserPrompt(
       }
     }
 
-    if (largeGeminiPrompt && discoveredFiles.length === 0) {
+    if (offloadPrompt) {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), GENERATED_BUNDLE_DIR_PREFIX));
-      const displayPath = "oracle-prompt.txt";
-      const promptFile = path.join(dir, displayPath);
+      const promptFile = path.join(dir, promptFilename);
       attachments.push({
         path: promptFile,
-        displayPath,
+        displayPath: promptFilename,
         sizeBytes: Buffer.byteLength(userPrompt),
         generatedBundle: true,
       });
       await fs.writeFile(promptFile, userPrompt, { mode: 0o600 });
-      composerText = [
-        systemPrompt,
-        "Read the attached oracle-prompt.txt and follow the instructions in it.",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
     }
 
     let fallback: BrowserPromptArtifacts["fallback"] = null;

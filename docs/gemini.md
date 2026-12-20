@@ -41,9 +41,9 @@ oracle --engine browser --model gemini-4-carbon --remote-chrome 127.0.0.1:9555 \
 oracle --followup carbon-review -p "Reconsider the second option."
 ```
 
-An already-running per-account Chrome provides the CDP endpoint on either host. The picker route opens an owned tab and holds an upstream tab lease. It accepts at most two concurrent new runs per profile when attached and `ORACLE_GEMINI_MAXPAR=2` is set. Use `ORACLE_GEMINI_UPLOAD=1|0|auto` to force uploads, force inline evidence, or switch to uploads over 19,000 characters when the packet fits the ten-file limit. In auto mode, an oversized standalone prompt is sent as a text attachment.
+An already-running per-account Chrome provides the CDP endpoint on either host. The picker route opens an owned tab and holds an upstream tab lease. It accepts at most two concurrent new runs per profile when attached and `ORACLE_GEMINI_MAXPAR=2` is set. Use `ORACLE_GEMINI_UPLOAD=1|0|auto` to force uploads, force inline evidence, or switch to uploads over 19,000 characters. Auto mode honors `--browser-attachments always`, supports native binary uploads, bundles evidence when needed to meet the ten-file limit, and sends an oversized prompt as a text attachment alongside any evidence. The picker preserves a submitted tab if the run times out so the conversation can be recovered.
 
-Neon, Carbon, and Argon web reviews have a 200,000-token estimated input budget. `ORACLE_GEMINI_ONLY=1` restricts CLI and MCP consultations and browser dispatch to Gemini web. Argon and the other cookie-client models use Gemini’s signed-in web requests.
+Neon, Carbon, and Argon web reviews have a 200,000-token estimated input budget. `ORACLE_GEMINI_ONLY=1` restricts CLI and MCP consultations and browser dispatch to Gemini web. Argon and the other cookie-client models use Gemini’s signed-in web requests. Argon supports `--gemini-browser-mode http` or `auto`.
 
 Prereqs:
 

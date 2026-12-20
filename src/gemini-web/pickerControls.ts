@@ -10,6 +10,17 @@ const geminiUploadMenu =
 const geminiFileInput = 'images-files-uploader input[type="file"]';
 const composerFileChips = "uploader-file-preview-container .file-preview-container";
 
+// Use the same filename evidence in the composer and the submitted user turn.
+export const geminiFileChipNames = String.raw`(chips => chips.flatMap(chip => {
+    const nodes = [chip, ...chip.querySelectorAll('[title],[aria-label],[aria-describedby]')];
+    return nodes.flatMap(node => [
+        node.getAttribute('title'),
+        node.getAttribute('aria-label'),
+        ...(node.getAttribute('aria-describedby') || '').split(/\s+/)
+            .map(id => document.getElementById(id)?.textContent?.trim()),
+    ]);
+}))`;
+
 export function missingGeminiFiles(filenames: string[]) {
   return `(() => {
         const chips = [...document.querySelectorAll(${JSON.stringify(composerFileChips)})]
@@ -17,15 +28,19 @@ export function missingGeminiFiles(filenames: string[]) {
         const ready = chips.filter(chip => chip.querySelector('.gem-attachment-content:not(.loading)') &&
             !chip.querySelector('.loading,[role="progressbar"],[aria-busy="true"]'));
         const expected = ${JSON.stringify(filenames)};
-        const names = new Set(ready.map(chip => {
-            const descriptions = (chip.getAttribute('aria-describedby') || '').split(/\\s+/)
-                .map(id => document.getElementById(id)?.textContent);
-            return [...descriptions, chip.title].find(name => expected.includes(name));
-        }));
-        if (chips.length > ${filenames.length}) return ['unexpected attachment chips'];
+        const readNames = ${geminiFileChipNames};
+        const names = new Set(ready.map(chip => readNames([chip]).find(name => expected.includes(name))));
+        if (chips.length > expected.length) return ['unexpected attachment chips'];
         return expected.filter(name => !names.has(name));
     })()`;
 }
+
+export const geminiStopButton = String.raw`(button =>
+    /^stop\b/i.test((button.getAttribute('aria-label') || button.getAttribute('title') || '').trim()) ||
+    button.matches('.stop-button,[data-test-id="stop-button"],[data-test-id="stop-response-button"]') ||
+    [...button.querySelectorAll('mat-icon,[data-mat-icon-name]')].some(icon =>
+        /^stop(?:_circle)?$/i.test((icon.getAttribute('data-mat-icon-name') || icon.textContent || '').trim()))
+)`;
 
 export async function uploadGeminiFiles({
   files,

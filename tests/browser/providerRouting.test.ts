@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { runBrowserSessionExecution } from "../../src/browser/sessionRunner.js";
 import { createRemoteBrowserExecutor } from "../../src/remote/client.js";
 import { createRemoteServer } from "../../src/remote/server.js";
+import { enforceGeminiOnly } from "../../src/browser/provider.js";
 import { resolveBrowserExecutor } from "../../src/browser/executor.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -263,7 +264,7 @@ describe("browser provider routing", () => {
           server.token,
           "--wait",
         ];
-        const env = {
+        const env: NodeJS.ProcessEnv = {
           ...process.env,
           ORACLE_HOME_DIR: home,
           ORACLE_NO_DETACH: "1",
@@ -295,16 +296,30 @@ describe("browser provider routing", () => {
         expect(first.stdout).toContain(expected);
         const sessions = await readdir(path.join(home, "sessions"));
         expect(sessions).toHaveLength(1);
+        if (model.startsWith("gemini")) {
+          const storedPath = path.join(home, "sessions", sessions[0], "meta.json");
+          const metadata = JSON.parse(await readFile(storedPath, "utf8"));
+          delete metadata.options.model;
+          metadata.options.models = [model];
+          await writeFile(storedPath, JSON.stringify(metadata));
+          env.ORACLE_GEMINI_ONLY = "1";
+        }
         const restarted = await cli("restart", sessions[0], ...remoteArgs);
         expect(restarted.stdout).toContain(expected);
         const provider = model.startsWith("gemini") ? providers.gemini : providers.chatgpt;
         expect(provider).toHaveBeenCalledTimes(2);
-        for (const session of await readdir(path.join(home, "sessions"))) {
+        const restartedSessions = await readdir(path.join(home, "sessions"));
+        expect(restartedSessions).toHaveLength(2);
+        for (const session of restartedSessions) {
           const metadata = JSON.parse(
             await readFile(path.join(home, "sessions", session, "meta.json"), "utf8"),
           );
           expect(metadata.status).toBe("completed");
-          expect(metadata.options.model).toBe(model);
+          if (session === sessions[0] && model.startsWith("gemini")) {
+            expect(metadata.options.models).toEqual([model]);
+          } else {
+            expect(metadata.options.model).toBe(model);
+          }
         }
         if (model.startsWith("gemini")) {
           expect(providers.chatgpt).not.toHaveBeenCalled();
@@ -348,6 +363,7 @@ test("passes explicit Gemini transport to the local executor", async () => {
 test("Gemini-only routing rejects GPT before local or remote browser dispatch", async () => {
   vi.stubEnv("ORACLE_GEMINI_ONLY", "1");
   try {
+    expect(() => enforceGeminiOnly("browser", [])).toThrow("Gemini web only");
     for (const remote of [undefined, { host: "localhost", token: "fixture" }]) {
       await expect(resolveBrowserExecutor({ model: "gpt-6-pro" }, remote)).rejects.toThrow(
         "Gemini web only",

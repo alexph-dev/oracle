@@ -1,4 +1,5 @@
-export const GEMINI_CONVERSATION_URL = /^https:\/\/gemini\.google\.com\/app\/[a-f0-9]+$/;
+export const GEMINI_CONVERSATION_URL =
+  /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[a-zA-Z0-9_-]+$/;
 
 /** Gemini's continuation tuple; retain opaque trailing fields exactly as returned. */
 export type GeminiChatMetadata = [string, string, string, ...unknown[]];

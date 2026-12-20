@@ -28,7 +28,9 @@ export function resolveRemoteBrowserModel(
 export function enforceGeminiOnly(mode: string, models: readonly unknown[]): void {
   if (
     process.env.ORACLE_GEMINI_ONLY === "1" &&
-    (mode !== "browser" || models.some((model) => resolveBrowserProvider(model) !== "gemini"))
+    (mode !== "browser" ||
+      models.length === 0 ||
+      models.some((model) => resolveBrowserProvider(model) !== "gemini"))
   ) {
     throw new Error("Oracle is configured for Gemini web only. Use native Codex for Astra.");
   }

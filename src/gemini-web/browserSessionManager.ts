@@ -60,7 +60,8 @@ export async function openGeminiBrowserSession(
       {
         approvalWaitMs: resolvedConfig.approvalWaitMs,
         fallbackToDefault: false,
-        background: resolvedConfig.hideWindow || resolvedConfig.noFocus,
+        background:
+          (resolvedConfig.hideWindow || resolvedConfig.noFocus) && !resolvedConfig.headless,
       },
     );
     return {
@@ -70,7 +71,7 @@ export async function openGeminiBrowserSession(
       client: connection.client,
       targetId: connection.targetId,
       close: (options) =>
-        connection.close({ preserveTarget: keepBrowser && !options?.closeTarget }),
+        connection.close({ preserveTarget: !(options?.closeTarget ?? !keepBrowser) }),
     };
   }
 
@@ -128,15 +129,20 @@ export async function openGeminiBrowserSession(
   const targetId = connection.targetId;
 
   const close: GeminiBrowserSession["close"] = async (options) => {
-    if (targetId && (!keepBrowser || options?.closeTarget)) {
+    const closeTarget = options?.closeTarget ?? !keepBrowser;
+    const stopChrome = !keepBrowser && (closeTarget || !targetId);
+    // A retained tab needs its Chrome process, but the CLI should still exit.
+    if (!stopChrome) launchedChrome?.process?.unref();
+    if (targetId && closeTarget) {
       await closeTab(port, targetId, log ?? (() => {})).catch(() => undefined);
     }
     try {
       await client.close();
     } catch {
       /* The tab may already be gone. */
+    } finally {
+      if (stopChrome) await stopLaunchedChrome();
     }
-    if (!keepBrowser) await stopLaunchedChrome();
   };
 
   return {

@@ -1761,17 +1761,16 @@ function extractResponseIdFromSession(
 
 function buildRunOptionsFromMetadata(metadata: SessionMetadata): RunOracleOptions {
   const stored = metadata.options ?? {};
-  enforceGeminiOnly(getSessionMode(metadata), [
-    stored.model ?? DEFAULT_MODEL,
-    ...(stored.models ?? []),
-  ]);
+  const primaryModel = stored.model ?? stored.models?.[0];
+  const model = (primaryModel as ModelName | undefined) ?? DEFAULT_MODEL;
+  enforceGeminiOnly(getSessionMode(metadata), [model, ...(stored.models ?? [])]);
   return {
     prompt: stored.prompt ?? "",
-    model: (stored.model as ModelName) ?? DEFAULT_MODEL,
+    model,
     models: stored.models as ModelName[] | undefined,
     previousResponseId: stored.previousResponseId,
     browserResumeConversationUrl: stored.browserResumeConversationUrl,
-    effectiveModelId: stored.effectiveModelId ?? stored.model,
+    effectiveModelId: stored.effectiveModelId ?? primaryModel,
     modelOverrides: stored.modelOverrides,
     reasoningEffort: stored.reasoningEffort,
     reasoningMode: stored.reasoningMode,

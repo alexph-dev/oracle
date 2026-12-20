@@ -134,6 +134,43 @@ describe("openGeminiBrowserSession", () => {
     },
   );
 
+  it.each([true, false])(
+    "honors explicit remote tab policy and headless background (keepBrowser=%s)",
+    async (keepBrowser) => {
+      const endpoint = { host: "host.example", port: 9333 };
+      resolveAttachRunningConnection.mockResolvedValue(endpoint);
+      const close = vi.fn(async () => {});
+      connectToRemoteChrome.mockResolvedValue({ client: {}, targetId: "owned-tab", close });
+      const { openGeminiBrowserSession } =
+        await import("../../src/gemini-web/browserSessionManager.js");
+      const session = await openGeminiBrowserSession({
+        browserConfig: { remoteChrome: endpoint, headless: true, noFocus: true, keepBrowser },
+        keepBrowserDefault: false,
+        purpose: "fixture",
+      });
+      expect(connectToRemoteChrome.mock.calls[0]?.[5]).toMatchObject({ background: false });
+      await session.close({ closeTarget: keepBrowser });
+      expect(close).toHaveBeenCalledWith({ preserveTarget: !keepBrowser });
+    },
+  );
+
+  it("keeps a locally launched Chrome alive when explicitly retaining its owned tab", async () => {
+    const { openGeminiBrowserSession } =
+      await import("../../src/gemini-web/browserSessionManager.js");
+    const kill = vi.fn();
+    const unref = vi.fn();
+    launchChrome.mockResolvedValue({ port: 9222, pid: 12345, kill, process: { unref } });
+    const session = await openGeminiBrowserSession({
+      browserConfig: { manualLoginProfileDir: tempRoot, keepBrowser: false },
+      keepBrowserDefault: false,
+      purpose: "fixture",
+    });
+    await session.close({ closeTarget: false });
+    expect(closeTab).not.toHaveBeenCalled();
+    expect(kill).not.toHaveBeenCalled();
+    expect(unref).toHaveBeenCalledOnce();
+  });
+
   it.each([{}, { noFocus: true }])(
     "keeps the startup window on a cold Gemini launch (%j)",
     async (browserConfig) => {

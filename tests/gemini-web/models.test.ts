@@ -60,3 +60,8 @@ describe("Gemini web model mapping", () => {
     );
   });
 });
+
+it.each(["gemini-4", "gemini-4.0", "gemini-5", "gemini-5.1-pro"])(
+  "rejects unverified model %s instead of falling back",
+  (model) => expect(() => resolveGeminiWebModel(model)).toThrow("web routing is not verified"),
+);

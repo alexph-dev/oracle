@@ -1,3 +1,31 @@
+import { geminiStopButton } from "./pickerControls.js";
+
+const answerBody =
+  "message-content,.response-body,code-block,.code-block,[data-test-id=code-block],pre,code";
+
+export const geminiAnswerStreaming = `(turn =>
+    Boolean(turn?.querySelector('thinking-dots-animation,.thinking-dots-animation')) ||
+    [...document.querySelectorAll('button')].some(button =>
+        button.offsetWidth > 0 && !button.disabled && button.getAttribute('aria-disabled') !== 'true' &&
+        !button.closest(${JSON.stringify(answerBody)}) && (${geminiStopButton})(button))
+)`;
+
+export const geminiFooterCopyButton = `(turn =>
+    [...(turn?.querySelectorAll('.response-footer button,footer button,message-actions button') || [])].find(button =>
+        !button.closest(${JSON.stringify(answerBody)}) &&
+        button.offsetWidth > 0 && !button.disabled && button.getAttribute('aria-disabled') !== 'true' &&
+        (button.getAttribute('data-test-id') === 'copy-button' ||
+            /^(Copy response|Copy)$/.test((button.getAttribute('aria-label') || button.title || button.innerText || '').trim())))
+)`;
+
+export const geminiCompletedAnswer = `(turn => {
+    if ((${geminiAnswerStreaming})(turn)) return '';
+    const marker = turn.querySelector('.response-footer.complete');
+    if (!(marker?.offsetWidth > 0 && !marker.closest(${JSON.stringify(answerBody)})) &&
+        !(${geminiFooterCopyButton})(turn)) return '';
+    return turn.querySelector('message-content')?.innerText.trim();
+})`;
+
 // Gemini can render JSON and YAML as interactive trees. Prefer their code view or the
 // turn-scoped copy action when a plain DOM read would lose the original payload.
 export const readPickerAnswer = String.raw`(async function readGeminiAnswer(last, text) {
@@ -20,8 +48,8 @@ export const readPickerAnswer = String.raw`(async function readGeminiAnswer(last
     const has_viewer_dom = !!(signals.length || empty.length);
     const result = (extraction_path, text, copy_fallback) => ({text, extraction_path, has_viewer_dom, copy_fallback});
     const dom = reason => result('dom', text, reason);
+    if ((${geminiAnswerStreaming})(last)) return dom('unready');
     if (!has_viewer_dom) return dom('no_viewer');
-    if (last.querySelector('thinking-dots-animation,.thinking-dots-animation')) return dom('unready');
     const settle = () => new Promise(resolve => setTimeout(resolve, 250));
     const source = b => [b.querySelector('code.code-container'), b.querySelector('pre.only-show-to-message-actions')].find(n => n?.textContent.trim());
     async function readCode() {
@@ -61,9 +89,7 @@ export const readPickerAnswer = String.raw`(async function readGeminiAnswer(last
     if (hasExecution()) return dom('codeexec');
     const units = [...visible, ...signals];
     const blockCount = units.filter(b => !units.some(other => other !== b && other.contains(b))).length;
-    const button = all(last, '.response-footer button,footer button,message-actions button').find(b =>
-        !body.contains(b) && !b.closest(blockSelector + ',code') && !b.disabled && b.getAttribute('aria-disabled') !== 'true' &&
-        /^(Copy response|Copy)$/.test((b.ariaLabel || b.title || b.innerText).trim()));
+    const button = (${geminiFooterCopyButton})(last);
     if (!button) return dom('no_footer');
     const clip = navigator.clipboard, restore = [];
     let copied;

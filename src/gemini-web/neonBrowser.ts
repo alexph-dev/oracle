@@ -2,18 +2,25 @@ import path from "node:path";
 import type { BrowserRunOptions, BrowserRunResult } from "../browser/types.js";
 import { acquireProfileRunLock } from "../browser/profileState.js";
 import { acquireBrowserTabLease, type BrowserTabLease } from "../browser/tabLeaseRegistry.js";
+import { withTimeout } from "../browser/reattachHelpers.js";
 import { delay } from "../browser/utils.js";
 import type { GeminiPickerModel } from "./models.js";
 import { GEMINI_CONVERSATION_URL } from "./types.js";
-import { readPickerAnswer } from "./readPickerAnswer.js";
+import { geminiCompletedAnswer, readPickerAnswer } from "./readPickerAnswer.js";
 import { openGeminiBrowserSession } from "./browserSessionManager.js";
 import {
   ensureGeminiHighThinking,
+  geminiFileChipNames,
+  geminiStopButton,
   missingGeminiFiles,
   uploadGeminiFiles,
 } from "./pickerControls.js";
 
 const GEMINI_APP = "https://gemini.google.com/app";
+const GEMINI_APP_URL = /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app$/;
+const navigationContextError =
+  /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed/i;
+class GeminiWaitTimeout extends Error {}
 const currentUrl = "(location.origin + location.pathname)";
 const picker = 'button[data-test-id="bard-mode-menu-button"]';
 const PICKER_MODELS = { "gemini-4-neon": "Neon", "gemini-4-carbon": "Carbon" } as const;
@@ -91,14 +98,22 @@ async function runInProfile(
   ): Promise<T> {
     const deadline = Date.now() + timeout;
     do {
-      const value = await evaluate<T>(expression);
-      if (value) return value;
-      await delay(300, options.signal);
-    } while (Date.now() < deadline);
-    throw new Error(failure);
+      try {
+        const value = await evaluate<T>(expression);
+        if (value) return value;
+      } catch (error) {
+        abort();
+        if (!(error instanceof Error && navigationContextError.test(error.message))) throw error;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await delay(Math.min(300, remaining), options.signal);
+    } while (Date.now() <= deadline);
+    throw new GeminiWaitTimeout(failure);
   }
 
   let completed = false;
+  let promptSubmitted = false;
   try {
     const target = {
       chromeHost: session.host,
@@ -113,19 +128,40 @@ async function runInProfile(
     if (navigation.errorText) throw new Error(`Gemini navigation failed: ${navigation.errorText}`);
 
     const button = `document.querySelector('${picker}')`;
-    const onDestination = `${currentUrl} === ${JSON.stringify(destination)}`;
+    const editor = "document.querySelector('rich-textarea .ql-editor[contenteditable=true]')";
+    const onDestination = resume
+      ? `${currentUrl} === ${JSON.stringify(resume)}`
+      : `(${GEMINI_APP_URL}).test(${currentUrl})`;
     const priorTurnsReady = resume ? " && Boolean(document.querySelector('model-response'))" : "";
     await waitFor(
-      `${onDestination} && ${button}?.offsetWidth > 0${priorTurnsReady}`,
+      `${onDestination} && ${button}?.offsetWidth > 0 && ${editor}?.offsetWidth > 0${priorTurnsReady}`,
       resume
-        ? "Could not reopen the saved Gemini conversation."
-        : "Open Gemini and sign in to the selected Oracle profile.",
-    );
+        ? "Could not reopen the saved Gemini conversation before the page load timed out."
+        : "Gemini page load timed out before the composer was ready.",
+    ).catch(async (error: unknown) => {
+      if (!(error instanceof GeminiWaitTimeout)) throw error;
+      const state = await evaluate<{ signedOut: boolean }>(`({
+        signedOut: location.origin === 'https://accounts.google.com' ||
+          (location.origin === 'https://gemini.google.com' &&
+            [...document.querySelectorAll('a,button,[role=button]')].some(node =>
+              node.offsetWidth > 0 && /^sign in$/i.test((node.getAttribute('aria-label') || node.innerText || '').trim())))
+      })`).catch((diagnosticError: unknown) => {
+        abort();
+        if (!(
+          diagnosticError instanceof Error && navigationContextError.test(diagnosticError.message)
+        )) {
+          throw diagnosticError;
+        }
+      });
+      if (state?.signedOut)
+        throw new Error("Open Gemini and sign in to the selected Oracle profile.");
+      throw error;
+    });
     const expected = process.env[`ORACLE_${name.toUpperCase()}_ACCOUNT`];
     const signedInAccount = expected
       ? `[...document.querySelectorAll('a[href^="https://accounts.google.com/SignOutOptions"][aria-label]')]
-          .some(node => node.querySelector('img') &&
-            (node.ariaLabel || '').toLowerCase().includes(${JSON.stringify("(" + expected.toLowerCase() + ")")}))`
+          .some(node => (node.getAttribute('aria-label') || '').toLowerCase()
+            .includes(${JSON.stringify("(" + expected.toLowerCase() + ")")}))`
       : "true";
     if (expected) {
       await waitFor(signedInAccount, `Gemini is not signed in to the configured ${name} account.`);
@@ -142,15 +178,29 @@ async function runInProfile(
     const selected = `${unique} && ${row}?.getAttribute('aria-checked') === 'true'`;
     const alreadySelected = await evaluate<boolean>(selected);
     if (!alreadySelected) {
+      const expanded = `${button}?.getAttribute('aria-expanded')`;
+      const overlayVisible = `[...document.querySelectorAll('[role=menuitemradio][data-mode-id]')].some(row => row.offsetWidth > 0)`;
+      const pickerClosed = `${expanded} !== 'true' && !(${overlayVisible})`;
+      const closeFailure = "Gemini did not close the model picker.";
       await evaluate(`(() => { if (${unique}) ${row}.click(); })()`);
+      await waitFor(pickerClosed, closeFailure, 600).catch(async (error: unknown) => {
+        if (!(error instanceof GeminiWaitTimeout)) throw error;
+        await evaluate(`(() => {
+          if (${expanded} === 'true' || (${expanded} !== 'false' && ${overlayVisible})) ${button}?.click();
+        })()`);
+        await waitFor(pickerClosed, closeFailure);
+      });
       await waitFor(
-        `![...document.querySelectorAll('[role=menuitemradio][data-mode-id]')].some(row => row.offsetWidth)`,
-        "Gemini did not close the model picker.",
+        `(() => {
+        if (!(${pickerClosed}) || !(${button}?.offsetWidth > 0)) return false;
+        ${button}.click();
+        return true;
+      })()`,
+        "Gemini did not reopen the model picker.",
       );
-      await evaluate(button + ".click()");
     }
     await waitFor(selected, `Gemini did not confirm ${name} as its selected model.`);
-    const label = await evaluate<string>(`${row}.innerText.trim().split('\\n').at(-1)`);
+    const label = await evaluate<string>(`${row}.innerText.trim().split('\\n')[0].trim()`);
     const levelWasHigh = await ensureGeminiHighThinking({
       button,
       evaluate,
@@ -174,7 +224,6 @@ async function runInProfile(
     const files = options.attachments ?? [];
     const filenames = files.map((file) => path.basename(file.path));
     const missing = missingGeminiFiles(filenames);
-    const editor = "document.querySelector('rich-textarea .ql-editor[contenteditable=true]')";
     await waitFor(editor + "?.offsetWidth > 0", "Gemini's prompt editor is unavailable.");
     const readDraft = `Array.from(${editor}.children, paragraph => paragraph.textContent).join('\\n').trim()`;
     const expectedText = options.prompt.trim().replaceAll("\r\n", "\n");
@@ -199,7 +248,10 @@ async function runInProfile(
       abort();
       await Input.insertText({ text: expectedText });
     }
-    const send = `document.querySelector('button.send-button:not(:disabled),button[aria-label="Send message"]:not(:disabled)')`;
+    const send = `([...document.querySelectorAll(
+      'button:is(.send-button,[aria-label="Send message"]):not(:disabled):not([aria-disabled="true"])'
+    )].find(button => button.offsetWidth > 0 && !button.disabled &&
+        button.getAttribute('aria-disabled') !== 'true' && !(${geminiStopButton})(button)))`;
     await waitFor(
       `(${readDraft}) === ${JSON.stringify(expectedText)} && ${send}?.offsetWidth > 0`,
       "Gemini did not receive the complete review prompt or enable Send.",
@@ -214,6 +266,7 @@ async function runInProfile(
       return { userTurns, responses };
     })()`);
     if (!sent) throw new Error("Gemini changed the review packet or conversation before Send.");
+    promptSubmitted = true;
     options.log?.("[browser] Gemini prompt submitted");
     await options.runtimeHintCb?.({ ...runtimeHint, promptSubmitted: true }, modelSelection);
     await waitFor(
@@ -222,8 +275,7 @@ async function runInProfile(
         if (turns.length <= ${sent.userTurns}) return false;
         const turn = turns[turns.length - 1];
         const text = [...turn.querySelectorAll('.query-text-line')].map(line => line.textContent).join('\\n').trim();
-        const attachments = [...turn.querySelectorAll('.file-preview-container [aria-label],.file-preview-container [title]')]
-          .flatMap(chip => [chip.getAttribute('aria-label'), chip.getAttribute('title')]);
+        const attachments = (${geminiFileChipNames})([...turn.querySelectorAll('.file-preview-container')]);
         return text === ${JSON.stringify(expectedText)} && ${JSON.stringify(filenames)}.every(name => attachments.includes(name));
       })()`,
       "Gemini did not confirm the submitted review packet.",
@@ -250,13 +302,15 @@ async function runInProfile(
         const turns = document.querySelectorAll('model-response');
         if (turns.length <= ${sent.responses}) return '';
         const turn = turns[turns.length - 1];
-        if (!turn.querySelector('.response-footer.complete,button[data-test-id="copy-button"],button[aria-label="Copy response"],button[aria-label="Copy"]')) return '';
-        return turn.querySelector('message-content')?.innerText.trim();
+        return (${geminiCompletedAnswer})(turn);
       })()`,
       "Gemini did not complete a new answer.",
       options.config?.timeoutMs ?? 600_000,
     );
-    const { text: answerText } = await evaluate<{ text: string }>(
+    const { text: answerText, copy_fallback } = await evaluate<{
+      text: string;
+      copy_fallback?: string;
+    }>(
       `${readPickerAnswer}([...document.querySelectorAll('model-response')].at(-1), ${JSON.stringify(visibleAnswer)})`,
       true,
     ).catch((error: unknown) => {
@@ -264,8 +318,10 @@ async function runInProfile(
       options.log?.(
         `[gemini-web] Structured extraction failed; using the completed visible answer (${String(error)}).`,
       );
-      return { text: visibleAnswer };
+      return { text: visibleAnswer, copy_fallback: undefined };
     });
+    if (copy_fallback === "unready")
+      throw new Error("Gemini resumed streaming while capturing the answer.");
     completed = true;
     return {
       ...runtime,
@@ -277,11 +333,26 @@ async function runInProfile(
       tookMs: Date.now() - started,
     };
   } finally {
-    await Emulation.setFocusEmulationEnabled({ enabled: false }).catch(() => undefined);
-    await session.close({
-      closeTarget:
-        (completed && options.closeOwnedTabOnComplete) ||
-        (options.signal?.aborted && options.closeOwnedTabOnCancel),
-    });
+    const defaultClose = !options.config?.keepBrowser;
+    const closeTarget = completed
+      ? (options.closeOwnedTabOnComplete ?? defaultClose)
+      : options.signal?.aborted
+        ? (options.closeOwnedTabOnCancel ?? defaultClose)
+        : !promptSubmitted;
+    try {
+      await withTimeout(
+        Emulation.setFocusEmulationEnabled({ enabled: false }),
+        3_000,
+        "Gemini focus cleanup timed out.",
+      );
+    } catch (error) {
+      options.log?.(`[gemini-web] ${String(error)}`);
+    } finally {
+      await withTimeout(
+        session.close({ closeTarget }),
+        3_000,
+        "Gemini session cleanup timed out.",
+      ).catch((error: unknown) => options.log?.(`[gemini-web] ${String(error)}`));
+    }
   }
 }

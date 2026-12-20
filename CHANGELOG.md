@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Gemini: run signed-in Neon and Carbon reviews through the verified model and High thinking picker, upload evidence with attachment receipts, and continue saved Neon, Carbon, and Argon conversations.
+- Gemini: run signed-in Neon and Carbon reviews through the verified model and High thinking picker, upload evidence with attachment receipts, and continue saved Neon, Carbon, and Argon conversations. Wait for streaming to finish before capturing answers, preserve submitted tabs on timeouts, and bundle oversized evidence packets in auto upload mode.
 
 ## 0.27.0 - 2026-12-12
 

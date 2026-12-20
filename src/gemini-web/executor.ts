@@ -357,6 +357,11 @@ export function createGeminiWebExecutor(
       log,
       { allowFallback: geminiOptions.browserMode !== "dom" },
     );
+    if (model === "gemini-4-argon" && geminiOptions.browserMode === "dom") {
+      throw new Error(
+        "Gemini 4 Argon requires HTTP transport. Use --gemini-browser-mode http or auto.",
+      );
+    }
     const resumeMetadata =
       runOptions.config?.resumeConversationUrl != null ||
       runOptions.config?.geminiChatMetadata != null

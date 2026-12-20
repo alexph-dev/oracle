@@ -1185,3 +1185,56 @@ test("Gemini auto upload writes and cleans a long standalone prompt attachment",
     vi.unstubAllEnvs();
   }
 });
+
+test.each(["always", "raw", "over-cap", "long-prompt"] as const)(
+  "Gemini auto upload handles %s",
+  async (scenario) => {
+    vi.stubEnv("ORACLE_GEMINI_UPLOAD", "auto");
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "oracle-gemini-auto-"));
+    try {
+      const file =
+        scenario === "raw"
+          ? ["evidence.pdf"]
+          : Array.from(
+              { length: scenario === "over-cap" ? 11 : 1 },
+              (_, index) => `evidence-${index}.txt`,
+            );
+      const evidence = scenario === "over-cap" ? "file evidence ".repeat(200) : "small evidence";
+      await Promise.all(file.map((name) => fs.writeFile(path.join(cwd, name), evidence)));
+      const prompt =
+        scenario === "long-prompt" ? "Review this evidence. ".repeat(1_000).trim() : "Review.";
+      const artifacts = await assembleBrowserPrompt(
+        {
+          model: "gemini-4-neon",
+          prompt,
+          file,
+          browserAttachments: scenario === "always" ? "always" : undefined,
+        },
+        { cwd, tokenizeImpl: fastTokenizer },
+      );
+      try {
+        expect(artifacts.composerText.length).toBeLessThanOrEqual(19_000);
+        if (scenario === "over-cap") {
+          expect(artifacts.bundled?.originalCount).toBe(11);
+          expect(await fs.readFile(artifacts.attachments[0].path, "utf8")).toContain(file.at(-1));
+        } else {
+          expect(
+            artifacts.attachments.some((attachment) => attachment.displayPath === file[0]),
+          ).toBe(true);
+        }
+        if (scenario === "long-prompt") {
+          const uploadedPrompt = artifacts.attachments.find(
+            (attachment) => attachment.displayPath === "oracle-prompt.txt",
+          );
+          expect(uploadedPrompt).toBeDefined();
+          expect(await fs.readFile(uploadedPrompt!.path, "utf8")).toBe(prompt);
+        }
+      } finally {
+        await cleanupGeneratedBrowserBundles(artifacts);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(cwd, { force: true, recursive: true });
+    }
+  },
+);
