@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Gemini: run signed-in Neon and Carbon reviews through the verified model and High thinking picker, upload evidence with attachment receipts, and continue saved Neon, Carbon, and Argon conversations. Wait for streaming to finish before capturing answers, preserve submitted tabs on timeouts, and bundle oversized evidence packets in auto upload mode. Save extraction evidence in session metadata and beside `--write-output` answers as `extraction.json`.
+- Gemini: run signed-in Neon and Carbon reviews through the verified model and High thinking picker, upload evidence with attachment receipts, and continue saved Neon, Carbon, and Argon conversations. Wait for streaming to finish before capturing answers, preserve submitted tabs on timeouts, and honor explicit bundling and attachment limits in both auto and forced upload modes. Save extraction evidence in session metadata and beside `--write-output` answers as `extraction.json`.
 
 ## 0.27.0 - 2026-12-12
 

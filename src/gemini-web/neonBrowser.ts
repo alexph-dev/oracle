@@ -348,7 +348,7 @@ async function runInProfile(
       ? (options.closeOwnedTabOnComplete ?? defaultClose)
       : options.signal?.aborted
         ? (options.closeOwnedTabOnCancel ?? defaultClose)
-        : !promptSubmitted;
+        : defaultClose && !promptSubmitted;
     try {
       await withTimeout(
         Emulation.setFocusEmulationEnabled({ enabled: false }),

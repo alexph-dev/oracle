@@ -91,10 +91,10 @@ export async function resolveBrowserFollowupReference(
     if (isGeminiPickerModel(storedModel)) {
       const resumeConversationUrl = runtime?.tabUrl;
       if (!resumeConversationUrl || !GEMINI_CONVERSATION_URL.test(resumeConversationUrl)) {
-        throw new Error("The Neon session has no saved Gemini conversation URL.");
+        throw new Error("The Gemini session has no saved Gemini conversation URL.");
       }
       if (runtime?.conversationId !== resumeConversationUrl.split("/").at(-1)) {
-        throw new Error("The saved Neon conversation ID does not match its URL.");
+        throw new Error("The saved Gemini conversation ID does not match its URL.");
       }
       return {
         sessionId: metadata.id,

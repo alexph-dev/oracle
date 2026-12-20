@@ -206,8 +206,13 @@ export async function performSessionRun({
       );
       checkBrowserCancellation();
       if (writtenOutputPath && result.extraction) {
-        const sidecar = path.join(path.dirname(writtenOutputPath), "extraction.json");
-        if (sidecar === writtenOutputPath) {
+        const resolvedOutput = path.resolve(writtenOutputPath);
+        const sidecar = path.join(path.dirname(resolvedOutput), "extraction.json");
+        const caseInsensitive = process.platform === "darwin" || process.platform === "win32";
+        const samePath = caseInsensitive
+          ? sidecar.toLowerCase() === resolvedOutput.toLowerCase()
+          : sidecar === resolvedOutput;
+        if (samePath) {
           log(dim("Skipping extraction.json because it is the answer path."));
         } else {
           const temporary = sidecar + "." + randomUUID() + ".tmp";

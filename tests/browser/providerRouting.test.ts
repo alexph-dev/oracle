@@ -373,3 +373,14 @@ test("Gemini-only routing rejects GPT before local or remote browser dispatch", 
     vi.unstubAllEnvs();
   }
 });
+
+test("rejects incompatible Gemini picker options before remote dispatch", async () => {
+  const remote = { host: "127.0.0.1:1" };
+  const model = "gemini-4-carbon";
+  await expect(
+    resolveBrowserExecutor({ model, geminiBrowserMode: "http" }, remote),
+  ).rejects.toThrow("requires the browser model picker");
+  await expect(
+    resolveBrowserExecutor({ model, youtube: "https://example.test/video" }, remote),
+  ).rejects.toThrow("supports text reviews and file attachments");
+});

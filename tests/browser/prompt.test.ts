@@ -1290,3 +1290,56 @@ test.each(["always", "raw", "over-cap", "long-prompt", "long-bundle"] as const)(
     }
   },
 );
+
+test("Gemini auto upload counts the system prompt with the user prompt when files are attached", async ({
+  onTestFinished,
+}) => {
+  vi.stubEnv("ORACLE_GEMINI_UPLOAD", "auto");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "oracle-gemini-budget-"));
+  onTestFinished(() => fs.rm(cwd, { recursive: true, force: true }));
+  await fs.writeFile(path.join(cwd, "evidence.txt"), "evidence");
+  const system = "s".repeat(1_000);
+  const prompt = "p".repeat(18_500);
+  const artifacts = await assembleBrowserPrompt(
+    { model: "gemini-4-neon", system, prompt, file: ["evidence.txt"] },
+    { cwd, tokenizeImpl: fastTokenizer },
+  );
+  onTestFinished(() => cleanupGeneratedBrowserBundles(artifacts));
+  expect(artifacts.composerText.length).toBeLessThanOrEqual(19_000);
+  expect(artifacts.composerText).toContain(system);
+  expect(artifacts.composerText).toContain("Read the attached oracle-prompt.txt");
+  expect(artifacts.attachments.map((a) => a.displayPath)).toEqual([
+    "evidence.txt",
+    "oracle-prompt.txt",
+  ]);
+  expect(await fs.readFile(artifacts.attachments[1].path, "utf8")).toBe(prompt);
+});
+
+test.for([
+  { count: 11, browserBundleFiles: false },
+  { count: 2, browserBundleFiles: true },
+])(
+  "Gemini forced upload bundles $count files with browserBundleFiles=$browserBundleFiles",
+  async ({ count, browserBundleFiles }, { onTestFinished }) => {
+    vi.stubEnv("ORACLE_GEMINI_UPLOAD", "1");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "oracle-gemini-forced-"));
+    onTestFinished(() => fs.rm(cwd, { recursive: true, force: true }));
+    const file = Array.from({ length: count }, (_, i) => `file-${i}.txt`);
+    await Promise.all(file.map((name) => fs.writeFile(path.join(cwd, name), "evidence")));
+    const artifacts = await assembleBrowserPrompt(
+      { model: "gemini-4-neon", prompt: "Review.", file, browserBundleFiles },
+      { cwd, tokenizeImpl: fastTokenizer },
+    );
+    onTestFinished(() => cleanupGeneratedBrowserBundles(artifacts));
+    expect(artifacts.attachments).toHaveLength(1);
+    expect(artifacts.bundled?.originalCount).toBe(count);
+    const bundle = await fs.readFile(artifacts.attachments[0].path, "utf8");
+    for (const name of file) expect(bundle).toContain(name);
+  },
+);

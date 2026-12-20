@@ -1129,60 +1129,70 @@ describe("performSessionRun", () => {
     );
   });
 
-  test("persists Gemini extraction beside the answer and in browser metadata", async () => {
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "oracle-extraction-"));
-    const extraction = {
-      extraction_path: "code",
-      has_viewer_dom: true,
-      copy_fallback: null,
-    } as const;
-    const modelSelection = {
-      requestedModel: "gemini-4-neon",
-      status: "switched",
-      verified: true,
-      source: "gemini-model-picker",
-      capturedAt: new Date().toISOString(),
-      thinkingLevel: "high",
-      thinkingLevelStatus: "already-selected",
-    } as const;
-    vi.mocked(runBrowserSessionExecution).mockResolvedValue({
-      usage: { inputTokens: 10, outputTokens: 5, reasoningTokens: 0, totalTokens: 15 },
-      elapsedMs: 500,
-      runtime: {},
-      answerText: "answer",
-      extraction,
-      modelSelection,
-    });
-    vi.mocked(fsPromises.writeFile).mockImplementation(async (target, data) => {
-      fs.writeFileSync(target as fs.PathLike, data as string, "utf8");
-    });
-    try {
-      await performSessionRun({
-        sessionMeta: baseSessionMeta,
-        runOptions: {
-          ...baseRunOptions,
-          model: "gemini-4-neon",
-          writeOutputPath: path.join(cwd, "answer.md"),
-        },
-        mode: "browser",
-        browserConfig: {},
-        cwd,
-        log,
-        write,
-        version: cliVersion,
-      });
-      expect(fs.readFileSync(path.join(cwd, "answer.md"), "utf8")).toBe("answer\n");
-      expect(JSON.parse(fs.readFileSync(path.join(cwd, "extraction.json"), "utf8"))).toEqual(
-        extraction,
-      );
-      expect(sessionStoreMock.updateSession.mock.calls.at(-1)?.[1].browser).toMatchObject({
+  test.each(["answer.md", "./extraction.json", "Extraction.json"])(
+    "preserves the Gemini answer in %s and saves extraction metadata",
+    async (filename) => {
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "oracle-extraction-"));
+      const extraction = {
+        extraction_path: "code",
+        has_viewer_dom: true,
+        copy_fallback: null,
+      } as const;
+      const modelSelection = {
+        requestedModel: "gemini-4-neon",
+        status: "switched",
+        verified: true,
+        source: "gemini-model-picker",
+        capturedAt: new Date().toISOString(),
+        thinkingLevel: "high",
+        thinkingLevelStatus: "already-selected",
+      } as const;
+      vi.mocked(runBrowserSessionExecution).mockResolvedValue({
+        usage: { inputTokens: 10, outputTokens: 5, reasoningTokens: 0, totalTokens: 15 },
+        elapsedMs: 500,
+        runtime: {},
+        answerText: "answer",
         extraction,
         modelSelection,
       });
-    } finally {
-      fs.rmSync(cwd, { recursive: true, force: true });
-    }
-  });
+      vi.mocked(fsPromises.writeFile).mockImplementation(async (target, data) => {
+        fs.writeFileSync(target as fs.PathLike, data as string, "utf8");
+      });
+      try {
+        await performSessionRun({
+          sessionMeta: baseSessionMeta,
+          runOptions: {
+            ...baseRunOptions,
+            model: "gemini-4-neon",
+            writeOutputPath: path.join(cwd, filename),
+          },
+          mode: "browser",
+          browserConfig: {},
+          cwd,
+          log,
+          write,
+          version: cliVersion,
+        });
+        expect(fs.readFileSync(path.join(cwd, filename), "utf8")).toBe("answer\n");
+        const collision =
+          filename === "./extraction.json" ||
+          (filename === "Extraction.json" && ["darwin", "win32"].includes(process.platform));
+        if (collision) {
+          expect(log).toHaveBeenCalledWith(expect.stringContaining("Skipping extraction.json"));
+        } else {
+          expect(JSON.parse(fs.readFileSync(path.join(cwd, "extraction.json"), "utf8"))).toEqual(
+            extraction,
+          );
+        }
+        expect(sessionStoreMock.updateSession.mock.calls.at(-1)?.[1].browser).toMatchObject({
+          extraction,
+          modelSelection,
+        });
+      } finally {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("writes browser answers to disk when writeOutputPath provided", async () => {
     vi.mocked(runBrowserSessionExecution).mockResolvedValue({

@@ -553,9 +553,11 @@ export async function assembleBrowserPrompt(
     : geminiUpload === "0" || runOptions.browserInlineFiles
       ? "never"
       : requestedPolicy;
+  const baseComposerText = baseComposerSections.filter(Boolean).join("\n\n").trim();
   const offloadPrompt =
     largeGeminiPacket &&
-    (discoveredFiles.length === 0 || userPrompt.length > GEMINI_INLINE_CHAR_BUDGET);
+    baseComposerText.length > GEMINI_INLINE_CHAR_BUDGET &&
+    userPrompt.length > 0;
   const promptAttachmentCount = offloadPrompt ? 1 : 0;
   if (attachmentsPolicy === "never" && rawUploadAttachments.length > 0) {
     throw new FileValidationError(
@@ -589,10 +591,9 @@ export async function assembleBrowserPrompt(
     hasRawUploadFiles: rawUploadAttachments.length > 0,
   });
   const keepIndividualUploads =
-    geminiUpload === "1" ||
-    (largeGeminiPacket &&
-      !bundleRequested &&
-      attachments.length + promptAttachmentCount <= MAX_BROWSER_ATTACHMENTS);
+    forceGeminiUpload &&
+    !bundleRequested &&
+    attachments.length + promptAttachmentCount <= MAX_BROWSER_ATTACHMENTS;
   const bundleScope = keepIndividualUploads
     ? "none"
     : resolveBrowserBundleScope(resolvedBundleFormat, {

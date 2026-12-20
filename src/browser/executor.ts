@@ -30,6 +30,18 @@ export async function resolveBrowserExecutor(
   if (options.geminiBrowserMode && options.geminiBrowserMode !== "auto" && provider !== "gemini") {
     throw new Error("Explicit Gemini browser transport requires a Gemini model.");
   }
+  const model = options.model;
+  const pickerModel = isGeminiPickerModel(model);
+  if (pickerModel) {
+    if (options.geminiBrowserMode === "http") {
+      throw new Error(`The verified ${options.model} web route requires the browser model picker.`);
+    }
+    if (options.generateImage || options.editImage || options.youtube) {
+      throw new Error(
+        `The ${options.model} browser picker route supports text reviews and file attachments.`,
+      );
+    }
+  }
   if (remote) {
     if (options.geminiBrowserMode && options.geminiBrowserMode !== "auto") {
       throw new Error(
@@ -39,17 +51,8 @@ export async function resolveBrowserExecutor(
     const { createRemoteBrowserExecutor } = await import("../remote/client.js");
     return createRemoteBrowserExecutor({ ...remote, runOptions: options });
   }
-  if (isGeminiPickerModel(options.model)) {
-    if (options.geminiBrowserMode === "http") {
-      throw new Error(`The verified ${options.model} web route requires the browser model picker.`);
-    }
-    if (options.generateImage || options.editImage || options.youtube) {
-      throw new Error(
-        `The ${options.model} browser picker route supports text reviews and file attachments.`,
-      );
-    }
+  if (pickerModel) {
     const { runNeonBrowser } = await import("../gemini-web/neonBrowser.js");
-    const model = options.model;
     return (runOptions) => runNeonBrowser({ ...runOptions, model });
   }
   if (provider === "gemini") {

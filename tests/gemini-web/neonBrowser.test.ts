@@ -401,18 +401,18 @@ describe("Gemini subscription browser", () => {
   });
 
   test.each([
-    ["loading", "Gemini page load timed out"],
-    ["signed-out", "Open Gemini and sign in"],
-    ["sign-in-cta", "Open Gemini and sign in"],
-  ])("distinguishes initial page state %s", async (page, error) => {
+    ["loading", "Gemini page load timed out", true],
+    ["signed-out", "Open Gemini and sign in", false],
+    ["sign-in-cta", "Open Gemini and sign in", false],
+  ] as const)("distinguishes initial page state %s", async (page, error, keepBrowser) => {
     const browser = browserFixture({ attachment: false, page });
     await expect(
       run(false, undefined, {
-        config: { resumeConversationUrl: null, keepBrowser: true },
+        config: { resumeConversationUrl: null, keepBrowser },
       }),
     ).rejects.toThrow(error);
     expect(browser.clickSend).not.toHaveBeenCalled();
-    expect(browser.close).toHaveBeenCalledWith({ closeTarget: true });
+    expect(browser.close).toHaveBeenCalledWith({ closeTarget: !keepBrowser });
   });
 
   test.each(["title", "aria-label", "description"])(
