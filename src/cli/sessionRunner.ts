@@ -1,5 +1,6 @@
 import { enforceGeminiOnly } from "../browser/provider.js";
 import kleur from "kleur";
+import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -204,6 +205,21 @@ export async function performSessionRun({
         log,
       );
       checkBrowserCancellation();
+      if (writtenOutputPath && result.extraction) {
+        const sidecar = path.join(path.dirname(writtenOutputPath), "extraction.json");
+        if (sidecar === writtenOutputPath) {
+          log(dim("Skipping extraction.json because it is the answer path."));
+        } else {
+          const temporary = sidecar + "." + randomUUID() + ".tmp";
+          try {
+            await fs.writeFile(temporary, JSON.stringify(result.extraction) + "\n", "utf8");
+            await fs.rename(temporary, sidecar);
+          } catch (error) {
+            await fs.rm(temporary, { force: true }).catch(() => {});
+            log(dim(`Could not save extraction.json (${String(error)}).`));
+          }
+        }
+      }
       const outputArtifacts = await copyBrowserOutputArtifacts({
         outputPath: writtenOutputPath,
         savedFiles: runOptions.writeArtifacts ? result.savedFiles : undefined,
@@ -248,6 +264,7 @@ export async function performSessionRun({
               : { ...browserConfig, noFocus: result.noFocus },
           runtime: result.runtime,
           archive: result.archive,
+          extraction: result.extraction,
           modelSelection: result.modelSelection,
           thinkingSelection: result.thinkingSelection,
           providerNativeCapture: result.providerNativeCapture,

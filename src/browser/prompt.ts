@@ -201,10 +201,11 @@ function resolveBrowserBundleScope(
     additionalAttachmentCount?: number;
   },
 ): BrowserBundleScope {
-  const attachmentCount = textAttachmentCount + rawAttachmentCount + additionalAttachmentCount;
-  if (attachmentCount === 0) {
+  const fileCount = textAttachmentCount + rawAttachmentCount;
+  if (fileCount === 0) {
     return "none";
   }
+  const attachmentCount = fileCount + additionalAttachmentCount;
 
   if (format === "text") {
     if (textAttachmentCount === 0) {
@@ -552,7 +553,9 @@ export async function assembleBrowserPrompt(
     : geminiUpload === "0" || runOptions.browserInlineFiles
       ? "never"
       : requestedPolicy;
-  const offloadPrompt = largeGeminiPacket && userPrompt.length > GEMINI_INLINE_CHAR_BUDGET;
+  const offloadPrompt =
+    largeGeminiPacket &&
+    (discoveredFiles.length === 0 || userPrompt.length > GEMINI_INLINE_CHAR_BUDGET);
   const promptAttachmentCount = offloadPrompt ? 1 : 0;
   if (attachmentsPolicy === "never" && rawUploadAttachments.length > 0) {
     throw new FileValidationError(
@@ -646,6 +649,7 @@ export async function assembleBrowserPrompt(
       ? MODEL_CONFIGS[runOptions.model]
       : MODEL_CONFIGS["gpt-5.1"];
     const tokenizer = deps.tokenizeImpl ?? modelConfig.tokenizer;
+    // Offloading changes delivery, but the entire prompt still consumes the input budget.
     const tokenizerUserSections = [userPrompt];
     if (inlineFileCount > 0 && selectedPlan.inlineBlock) {
       tokenizerUserSections.push(selectedPlan.inlineBlock);

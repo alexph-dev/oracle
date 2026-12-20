@@ -1165,6 +1165,55 @@ test.each(["gemini-4-neon", "gemini-4-carbon", "gemini-4-argon"] as const)(
   },
 );
 
+test("counts the full offloaded Gemini prompt against the subscription cap", async () => {
+  vi.stubEnv("ORACLE_GEMINI_UPLOAD", "auto");
+  try {
+    const prompt = "x".repeat(200_001);
+    await expect(
+      assembleBrowserPrompt(
+        { model: "gemini-4-neon", prompt },
+        {
+          tokenizeImpl: (messages) =>
+            JSON.stringify(messages).includes(prompt) ? prompt.length : 1,
+        },
+      ),
+    ).rejects.toThrow("exceeds the 200000-token subscription budget");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test.each([
+  { length: 20_000, system: "", browserBundleFiles: true },
+  { length: 18_500, system: "s".repeat(1000), browserBundleFiles: false },
+])(
+  "offloads a standalone prompt of $length characters without an empty bundle",
+  async ({ length, system, browserBundleFiles }) => {
+    vi.stubEnv("ORACLE_GEMINI_UPLOAD", "auto");
+    try {
+      const prompt = "p".repeat(length);
+      const result = await assembleBrowserPrompt(
+        { model: "gemini-4-neon", prompt, system, browserBundleFiles, browserBundleFormat: "zip" },
+        { tokenizeImpl: fastTokenizer },
+      );
+      try {
+        expect(result.bundled).toBeNull();
+        expect(result.composerText).toBe(
+          [system, "Read the attached oracle-prompt.txt and follow the instructions in it."]
+            .filter(Boolean)
+            .join("\n\n"),
+        );
+        expect(result.attachments).toHaveLength(1);
+        expect(await fs.readFile(result.attachments[0].path, "utf8")).toBe(prompt);
+      } finally {
+        await cleanupGeneratedBrowserBundles(result);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
 test("Gemini auto upload writes and cleans a long standalone prompt attachment", async () => {
   vi.stubEnv("ORACLE_GEMINI_UPLOAD", "auto");
   try {
@@ -1186,7 +1235,7 @@ test("Gemini auto upload writes and cleans a long standalone prompt attachment",
   }
 });
 
-test.each(["always", "raw", "over-cap", "long-prompt"] as const)(
+test.each(["always", "raw", "over-cap", "long-prompt", "long-bundle"] as const)(
   "Gemini auto upload handles %s",
   async (scenario) => {
     vi.stubEnv("ORACLE_GEMINI_UPLOAD", "auto");
@@ -1196,25 +1245,27 @@ test.each(["always", "raw", "over-cap", "long-prompt"] as const)(
         scenario === "raw"
           ? ["evidence.pdf"]
           : Array.from(
-              { length: scenario === "over-cap" ? 11 : 1 },
+              { length: scenario === "over-cap" || scenario === "long-bundle" ? 11 : 1 },
               (_, index) => `evidence-${index}.txt`,
             );
       const evidence = scenario === "over-cap" ? "file evidence ".repeat(200) : "small evidence";
       await Promise.all(file.map((name) => fs.writeFile(path.join(cwd, name), evidence)));
-      const prompt =
-        scenario === "long-prompt" ? "Review this evidence. ".repeat(1_000).trim() : "Review.";
+      const prompt = scenario.startsWith("long-")
+        ? "Review this evidence. ".repeat(1_000).trim()
+        : "Review.";
       const artifacts = await assembleBrowserPrompt(
         {
           model: "gemini-4-neon",
           prompt,
           file,
+          browserBundleFiles: scenario === "long-bundle",
           browserAttachments: scenario === "always" ? "always" : undefined,
         },
         { cwd, tokenizeImpl: fastTokenizer },
       );
       try {
         expect(artifacts.composerText.length).toBeLessThanOrEqual(19_000);
-        if (scenario === "over-cap") {
+        if (scenario === "over-cap" || scenario === "long-bundle") {
           expect(artifacts.bundled?.originalCount).toBe(11);
           expect(await fs.readFile(artifacts.attachments[0].path, "utf8")).toContain(file.at(-1));
         } else {
@@ -1222,7 +1273,8 @@ test.each(["always", "raw", "over-cap", "long-prompt"] as const)(
             artifacts.attachments.some((attachment) => attachment.displayPath === file[0]),
           ).toBe(true);
         }
-        if (scenario === "long-prompt") {
+        if (scenario.startsWith("long-")) {
+          expect(artifacts.composerText).toContain("Read the attached oracle-prompt.txt");
           const uploadedPrompt = artifacts.attachments.find(
             (attachment) => attachment.displayPath === "oracle-prompt.txt",
           );

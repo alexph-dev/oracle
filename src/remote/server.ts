@@ -1152,6 +1152,7 @@ function sanitizeResult(
     tookMs: result.tookMs,
     answerTokens: result.answerTokens,
     answerChars: result.answerChars,
+    extraction: result.extraction,
     modelSelection: result.modelSelection,
     thinkingSelection: result.thinkingSelection,
     providerNativeCapture: result.providerNativeCapture,

@@ -2,6 +2,7 @@ import type { ProviderNativeCaptureSummary } from "./chatgptConversation.js";
 import type CDP from "chrome-remote-interface";
 import type Protocol from "devtools-protocol";
 import type {
+  BrowserExtractionEvidence,
   BrowserModelSelectionEvidence,
   BrowserThinkingSelectionEvidence,
   BrowserRunWarning,
@@ -227,6 +228,7 @@ export interface BrowserRunResult {
   downloadableFiles?: BrowserDownloadableFile[];
   savedFiles?: SavedBrowserFile[];
   archive?: BrowserArchiveResult;
+  extraction?: BrowserExtractionEvidence;
   modelSelection?: BrowserModelSelectionEvidence;
   thinkingSelection?: BrowserThinkingSelectionEvidence;
   providerNativeCapture?: ProviderNativeCaptureSummary;

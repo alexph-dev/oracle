@@ -33,7 +33,7 @@ The `gemini` API alias now selects **Gemini 4 Carbon**. Explicit stable targets 
 
 ## Usage (Gemini web)
 
-Neon and Carbon use the signed-in Gemini model picker and verify High thinking before sending each review. Use `--browser-manual-login-profile-dir` or set `ORACLE_NEON_PROFILE` / `ORACLE_CARBON_PROFILE` to the dedicated Chrome profile. Set the corresponding `ORACLE_NEON_ACCOUNT` / `ORACLE_CARBON_ACCOUNT` to require the signed-in account to match.
+Neon and Carbon use the signed-in Gemini model picker and verify High thinking before sending each review. Use `--browser-manual-login-profile-dir` or set `ORACLE_NEON_PROFILE` / `ORACLE_CARBON_PROFILE` to the dedicated Chrome profile. An explicit profile takes precedence and must match the configured profile when both are set. Set the corresponding `ORACLE_NEON_ACCOUNT` / `ORACLE_CARBON_ACCOUNT` to require the signed-in account to match.
 
 ```bash
 oracle --engine browser --model gemini-4-carbon --remote-chrome 127.0.0.1:9555 \
@@ -42,6 +42,8 @@ oracle --followup carbon-review -p "Reconsider the second option."
 ```
 
 An already-running per-account Chrome provides the CDP endpoint on either host. The picker route opens an owned tab and holds an upstream tab lease. It accepts at most two concurrent new runs per profile when attached and `ORACLE_GEMINI_MAXPAR=2` is set. Use `ORACLE_GEMINI_UPLOAD=1|0|auto` to force uploads, force inline evidence, or switch to uploads over 19,000 characters. Auto mode honors `--browser-attachments always`, supports native binary uploads, bundles evidence when needed to meet the ten-file limit, and sends an oversized prompt as a text attachment alongside any evidence. The picker preserves a submitted tab if the run times out so the conversation can be recovered.
+
+Neon and Carbon record answer extraction in `browser.extraction` in session metadata. With `--write-output`, Oracle also saves `extraction.json` beside the answer. It contains `extraction_path` (dom, code, or copy), `has_viewer_dom` (null if detection failed), and `copy_fallback` (null when no fallback was needed).
 
 Neon, Carbon, and Argon web reviews have a 200,000-token estimated input budget. `ORACLE_GEMINI_ONLY=1` restricts CLI and MCP consultations and browser dispatch to Gemini web. Argon and the other cookie-client models use Gemini’s signed-in web requests. Argon supports `--gemini-browser-mode http` or `auto`.
 

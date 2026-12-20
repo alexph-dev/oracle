@@ -204,6 +204,27 @@ describe("gemini-web executor", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps Argon on HTTP even if auto selection proposes DOM", async () => {
+    const modes = await import("../../src/gemini-web/executionMode.js");
+    const selector = vi
+      .spyOn(modes, "selectGeminiExecutionMode")
+      .mockReturnValue({ mode: "dom", reasons: [] });
+    try {
+      const { createGeminiWebExecutor } = await import("../../src/gemini-web/executor.js");
+      await createGeminiWebExecutor({ browserMode: "auto" })({
+        prompt: "fixture",
+        model: "gemini-4-argon",
+      });
+      expect(selector).toHaveBeenCalled();
+      expect(runGeminiWebWithFallback).toHaveBeenCalledWith(
+        expect.objectContaining({ model: "gemini-4-argon" }),
+      );
+      expect(launchChrome).not.toHaveBeenCalled();
+    } finally {
+      selector.mockRestore();
+    }
+  });
+
   it("uses the canonical model instead of a conflicting picker label", async () => {
     const { createGeminiWebExecutor } = await import("../../src/gemini-web/executor.js");
     await createGeminiWebExecutor({})({

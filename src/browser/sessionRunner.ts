@@ -44,6 +44,7 @@ export interface BrowserExecutionResult {
   elapsedMs: number;
   runtime: BrowserRuntimeMetadata;
   archive?: BrowserArchiveResult;
+  extraction?: BrowserRunResult["extraction"];
   modelSelection?: BrowserModelSelectionEvidence;
   thinkingSelection?: BrowserThinkingSelectionEvidence;
   providerNativeCapture?: ProviderNativeCaptureSummary;
@@ -440,6 +441,7 @@ async function executeAssembledBrowserSession({
       controllerPid: browserResult.controllerPid ?? process.pid,
     },
     archive: browserResult.archive,
+    extraction: browserResult.extraction,
     modelSelection,
     thinkingSelection,
     providerNativeCapture: browserResult.providerNativeCapture,

@@ -381,8 +381,8 @@ export function inferModelFromLabel(modelValue: string): ModelName {
   const geminiLabel = normalized.replace(/[_\s]+/g, "-");
   if (["gemini-4-argon", "gemini-4-neon", "gemini-4-carbon"].includes(geminiLabel))
     return geminiLabel as ModelName;
-  // Other Gemini 4 names have no verified route; never answer them with Gemini 3.1 Pro.
-  if (geminiLabel.startsWith("gemini-4")) {
+  // Other Gemini 4 and 5 names have no verified route; never answer them with Gemini 3.1 Pro.
+  if (/^gemini-(?:4(?:[.-]|$)|5)/.test(geminiLabel)) {
     throw new InvalidArgumentError(
       `${modelValue} has no verified Oracle browser route. Use gemini-4-neon, gemini-4-carbon or gemini-4-argon.`,
     );

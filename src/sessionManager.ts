@@ -166,6 +166,8 @@ export type BrowserModelSelectionEvidenceStatus =
   | "unavailable";
 
 export interface BrowserModelSelectionEvidence {
+  thinkingLevel?: string;
+  thinkingLevelStatus?: string;
   requestedModel?: string | null;
   resolvedLabel?: string | null;
   strategy?: BrowserModelStrategy;
@@ -201,7 +203,14 @@ export interface BrowserRunWarning {
   details?: Record<string, unknown>;
 }
 
+export interface BrowserExtractionEvidence {
+  extraction_path: "dom" | "code" | "copy";
+  has_viewer_dom: boolean | null;
+  copy_fallback: string | null;
+}
+
 export interface BrowserMetadata {
+  extraction?: BrowserExtractionEvidence;
   config?: BrowserSessionConfig;
   runtime?: BrowserRuntimeMetadata;
   harvest?: BrowserHarvestMetadata;

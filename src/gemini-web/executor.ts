@@ -618,7 +618,9 @@ export function createGeminiWebExecutor(
       throw new Error("Gemini thinking DOM mode cannot continue this saved HTTP conversation.");
     }
     const executionClient =
-      modeSelection.mode === "dom" && !resumeMetadata ? domClient : httpClient;
+      modeSelection.mode === "dom" && !resumeMetadata && model !== "gemini-4-argon"
+        ? domClient
+        : httpClient;
     return executionClient.execute();
   };
 }

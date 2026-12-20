@@ -413,6 +413,11 @@ describe("runBrowserSessionExecution", () => {
             answerFidelity: "unknown" as const,
             failure: { reason: "no-conversation-id" as const },
           },
+          extraction: {
+            extraction_path: "dom" as const,
+            has_viewer_dom: false,
+            copy_fallback: "no_viewer",
+          },
           modelSelection: {
             requestedModel: "GPT-5.5 Pro",
             resolvedLabel: "Pro",
@@ -429,6 +434,11 @@ describe("runBrowserSessionExecution", () => {
     expect(result.providerNativeCapture).toMatchObject({
       status: "unavailable",
       failure: { reason: "no-conversation-id" },
+    });
+    expect(result.extraction).toEqual({
+      extraction_path: "dom",
+      has_viewer_dom: false,
+      copy_fallback: "no_viewer",
     });
     expect(result.modelSelection).toMatchObject({
       requestedModel: "GPT-5.5 Pro",

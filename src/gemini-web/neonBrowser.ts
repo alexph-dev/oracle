@@ -168,10 +168,11 @@ async function runInProfile(
     }
 
     await evaluate(button + ".click()");
+    const matchesLabel = `line => /^(?:Gemini\\s+)?(?:4\\s+)?${name}$/i.test(line.trim())`;
     const rows = `[...document.querySelectorAll('[role=menuitemradio][data-mode-id]')].filter(x =>
       x.offsetWidth > 0 && x.getAttribute('aria-disabled') !== 'true' &&
       !x.disabled && !x.dataset.modeId.startsWith('upsell') &&
-      x.innerText.split('\\n').some(line => /^(?:Gemini\\s+)?(?:4\\s+)?${name}$/i.test(line.trim())))`;
+      x.innerText.split('\\n').some(${matchesLabel}))`;
     const row = `(${rows})[0]`;
     const unique = `(${rows}).length === 1`;
     await waitFor(unique, `Gemini 4 ${name} is unavailable or ambiguous in the model picker.`);
@@ -200,7 +201,9 @@ async function runInProfile(
       );
     }
     await waitFor(selected, `Gemini did not confirm ${name} as its selected model.`);
-    const label = await evaluate<string>(`${row}.innerText.trim().split('\\n')[0].trim()`);
+    const label = await evaluate<string>(
+      `(lines => (lines.find(${matchesLabel}) ?? lines[0]).trim())(${row}.innerText.split('\\n'))`,
+    );
     const levelWasHigh = await ensureGeminiHighThinking({
       button,
       evaluate,
@@ -307,10 +310,11 @@ async function runInProfile(
       "Gemini did not complete a new answer.",
       options.config?.timeoutMs ?? 600_000,
     );
-    const { text: answerText, copy_fallback } = await evaluate<{
-      text: string;
-      copy_fallback?: string;
-    }>(
+    const { text: answerText, ...extraction } = await evaluate<
+      {
+        text: string;
+      } & NonNullable<BrowserRunResult["extraction"]>
+    >(
       `${readPickerAnswer}([...document.querySelectorAll('model-response')].at(-1), ${JSON.stringify(visibleAnswer)})`,
       true,
     ).catch((error: unknown) => {
@@ -318,14 +322,20 @@ async function runInProfile(
       options.log?.(
         `[gemini-web] Structured extraction failed; using the completed visible answer (${String(error)}).`,
       );
-      return { text: visibleAnswer, copy_fallback: undefined };
+      return {
+        text: visibleAnswer,
+        extraction_path: "dom" as const,
+        has_viewer_dom: null,
+        copy_fallback: "exception",
+      };
     });
-    if (copy_fallback === "unready")
+    if (extraction.copy_fallback === "unready")
       throw new Error("Gemini resumed streaming while capturing the answer.");
     completed = true;
     return {
       ...runtime,
       modelSelection,
+      extraction,
       answerText,
       answerMarkdown: answerText,
       answerChars: answerText.length,

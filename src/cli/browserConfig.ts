@@ -373,13 +373,12 @@ export async function buildBrowserConfig(
     keepBrowser: options.browserKeepBrowser ? true : undefined,
     manualLogin: options.browserManualLogin === undefined ? undefined : options.browserManualLogin,
     manualLoginProfileDir:
+      options.browserManualLoginProfileDir ??
       (baseModel === "gemini-4-neon"
         ? process.env.ORACLE_NEON_PROFILE
         : baseModel === "gemini-4-carbon"
           ? process.env.ORACLE_CARBON_PROFILE
-          : undefined) ??
-      options.browserManualLoginProfileDir ??
-      undefined,
+          : undefined),
     manualLoginCookieSync: inline?.cookies?.length ? true : options.browserManualLoginCookieSync,
     copyProfileSource: options.copyProfile ?? undefined,
     hideWindow: options.browserHideWindow ? true : undefined,

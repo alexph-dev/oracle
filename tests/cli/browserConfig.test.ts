@@ -10,6 +10,25 @@ import {
 } from "../../src/cli/browserConfig.js";
 
 describe("buildBrowserConfig", () => {
+  test("keeps an explicit Neon profile visible to the mismatch guard", async () => {
+    vi.stubEnv("ORACLE_NEON_PROFILE", "/configured");
+    try {
+      expect(
+        (
+          await buildBrowserConfig({
+            model: "gemini-4-neon",
+            browserManualLoginProfileDir: "/explicit",
+          })
+        ).manualLoginProfileDir,
+      ).toBe("/explicit");
+      expect((await buildBrowserConfig({ model: "gemini-4-neon" })).manualLoginProfileDir).toBe(
+        "/configured",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test("validates the resolved picker label for custom models", async () => {
     const options = { model: "custom", browserThinkingTime: "pro" as const };
     await expect(

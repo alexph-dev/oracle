@@ -307,6 +307,10 @@ describe("resolveApiModel", () => {
 });
 
 describe("inferModelFromLabel", () => {
+  test.each(["gemini-5", "Gemini 5 Pro"])("rejects unsupported %s", (label) => {
+    expect(() => inferModelFromLabel(label)).toThrow(/no verified Oracle browser route/);
+  });
+
   test("rejects Gemini 4 names without a verified route instead of falling back", () => {
     expect(inferModelFromLabel("gemini-4-neon")).toBe("gemini-4-neon");
     expect(inferModelFromLabel("gemini-4-carbon")).toBe("gemini-4-carbon");

@@ -1519,7 +1519,14 @@ describe("bridged result sanitization", () => {
               tookMs: 1,
               answerTokens: 1,
               answerChars: 2,
+              extraction: {
+                extraction_path: "dom",
+                has_viewer_dom: false,
+                copy_fallback: "no_viewer",
+              },
               modelSelection: {
+                thinkingLevel: "high",
+                thinkingLevelStatus: "switched",
                 requestedModel: "gpt-5.6-sol",
                 resolvedLabel: "GPT-5.6 Sol",
                 strategy: "select",
@@ -1567,6 +1574,15 @@ describe("bridged result sanitization", () => {
         requestedLevel: "pro",
         verified: true,
         strictFailClosed: true,
+      });
+      expect(result.extraction).toEqual({
+        extraction_path: "dom",
+        has_viewer_dom: false,
+        copy_fallback: "no_viewer",
+      });
+      expect(result.modelSelection).toMatchObject({
+        thinkingLevel: "high",
+        thinkingLevelStatus: "switched",
       });
       expect(result.modelSelection?.resolvedLabel).toBe("GPT-5.6 Sol");
       expect(result.researchPlan).toMatchObject({

@@ -14,11 +14,11 @@ const composerFileChips = "uploader-file-preview-container .file-preview-contain
 export const geminiFileChipNames = String.raw`(chips => chips.flatMap(chip => {
     const nodes = [chip, ...chip.querySelectorAll('[title],[aria-label],[aria-describedby]')];
     return nodes.flatMap(node => [
-        node.getAttribute('title'),
-        node.getAttribute('aria-label'),
+        node.getAttribute('title')?.trim(),
+        node.getAttribute('aria-label')?.trim(),
         ...(node.getAttribute('aria-describedby') || '').split(/\s+/)
             .map(id => document.getElementById(id)?.textContent?.trim()),
-    ]);
+    ].filter(Boolean));
 }))`;
 
 export function missingGeminiFiles(filenames: string[]) {

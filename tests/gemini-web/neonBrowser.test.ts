@@ -118,8 +118,8 @@ function browserFixture({
       selector.startsWith(".gem-attachment-content") ? {} : null,
     querySelectorAll: () => [],
     getAttribute: (name: string) =>
-      name === "title" && receipt === "title"
-        ? "evidence.txt"
+      name === receipt && (name === "title" || name === "aria-label")
+        ? "  evidence.txt  "
         : name === "aria-describedby" && receipt === "description"
           ? "filename secondary-label"
           : null,
@@ -324,6 +324,7 @@ describe("Gemini subscription browser", () => {
     expect(browser.upload).toHaveBeenCalledWith({ nodeId: 2, files: ["/fixture/evidence.txt"] });
     expect(browser.clickSend).toHaveBeenCalledOnce();
     expect(result).toMatchObject({
+      extraction: { extraction_path: "dom", has_viewer_dom: false, copy_fallback: "no_viewer" },
       answerText: "New verified answer",
       conversationId: "abc123",
       modelSelection: {
@@ -341,6 +342,11 @@ describe("Gemini subscription browser", () => {
     });
     expect(browser.close).toHaveBeenCalledOnce();
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  test("records the matched label below a picker badge", async () => {
+    browserFixture({ modelLabel: "NEW\n4 Carbon\nDeep reasoning", attachment: false });
+    expect((await run(false, "gemini-4-carbon")).modelSelection?.resolvedLabel).toBe("4 Carbon");
   });
 
   test("reopens the Carbon thinking submenu to verify High after selection", async () => {
@@ -409,7 +415,7 @@ describe("Gemini subscription browser", () => {
     expect(browser.close).toHaveBeenCalledWith({ closeTarget: true });
   });
 
-  test.each(["title", "description"])(
+  test.each(["title", "aria-label", "description"])(
     "confirms an uploaded and sent chip through %s",
     async (receipt) => {
       browserFixture({ receipt });

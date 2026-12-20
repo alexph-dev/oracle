@@ -46,7 +46,7 @@ export const readPickerAnswer = String.raw`(async function readGeminiAnswer(last
     const visible = blocks().filter(b => !hidden(b)), boxes = visible.filter(b => signals.some(w => b.contains(w)));
     const empty = visible.filter(b => !(b.matches('pre') ? [b] : all(b, 'pre,code,textarea')).some(n => (n.value ?? n.textContent).trim()));
     const has_viewer_dom = !!(signals.length || empty.length);
-    const result = (extraction_path, text, copy_fallback) => ({text, extraction_path, has_viewer_dom, copy_fallback});
+    const result = (extraction_path, text, copy_fallback = null) => ({text, extraction_path, has_viewer_dom, copy_fallback});
     const dom = reason => result('dom', text, reason);
     if ((${geminiAnswerStreaming})(last)) return dom('unready');
     if (!has_viewer_dom) return dom('no_viewer');

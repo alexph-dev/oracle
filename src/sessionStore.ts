@@ -142,6 +142,7 @@ export type {
   SessionArtifact,
   BrowserHarvestState,
   BrowserHarvestMetadata,
+  BrowserExtractionEvidence,
   BrowserModelSelectionEvidence,
   BrowserModelSelectionEvidenceStatus,
   BrowserThinkingSelectionEvidence,
