@@ -344,3 +344,16 @@ test("passes explicit Gemini transport to the local executor", async () => {
     expect.objectContaining({ browserMode: "dom" }),
   );
 });
+
+test("Gemini-only routing rejects GPT before local or remote browser dispatch", async () => {
+  vi.stubEnv("ORACLE_GEMINI_ONLY", "1");
+  try {
+    for (const remote of [undefined, { host: "localhost", token: "fixture" }]) {
+      await expect(resolveBrowserExecutor({ model: "gpt-6-pro" }, remote)).rejects.toThrow(
+        "Gemini web only",
+      );
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

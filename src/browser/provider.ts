@@ -24,3 +24,12 @@ export function resolveRemoteBrowserModel(
     return undefined;
   throw new Error(`Unsupported browser model: ${String(desiredModel)}. Use a GPT or Gemini model.`);
 }
+
+export function enforceGeminiOnly(mode: string, models: readonly unknown[]): void {
+  if (
+    process.env.ORACLE_GEMINI_ONLY === "1" &&
+    (mode !== "browser" || models.some((model) => resolveBrowserProvider(model) !== "gemini"))
+  ) {
+    throw new Error("Oracle is configured for Gemini web only. Use native Codex for Astra.");
+  }
+}

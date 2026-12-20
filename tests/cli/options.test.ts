@@ -216,6 +216,10 @@ describe("normalizeModelOption", () => {
 });
 
 describe("resolveApiModel", () => {
+  test("resolves saved subscription model aliases to their catalog slugs", () => {
+    expect(resolveApiModel("gemini_4_neon")).toBe("gemini-4-neon");
+  });
+
   test("accepts canonical names regardless of case", () => {
     expect(resolveApiModel("gpt-5.5-pro")).toBe("gpt-5.5-pro");
     expect(resolveApiModel("GPT-5.5")).toBe("gpt-5.5");
@@ -303,6 +307,14 @@ describe("resolveApiModel", () => {
 });
 
 describe("inferModelFromLabel", () => {
+  test("rejects Gemini 4 names without a verified route instead of falling back", () => {
+    expect(inferModelFromLabel("gemini-4-neon")).toBe("gemini-4-neon");
+    expect(inferModelFromLabel("gemini-4-carbon")).toBe("gemini-4-carbon");
+    expect(() => inferModelFromLabel("gemini-4-hydrogen")).toThrow(
+      /no verified Oracle browser route/,
+    );
+  });
+
   test("returns canonical names when label already matches", () => {
     expect(inferModelFromLabel("gpt-5.6")).toBe("gpt-5.6");
     expect(inferModelFromLabel("gpt-5.5-pro")).toBe("gpt-5.5-pro");

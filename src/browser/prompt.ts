@@ -12,6 +12,7 @@ import {
 } from "../oracle.js";
 import { isKnownModel } from "../oracle/modelResolver.js";
 import { buildPromptMarkdown } from "../oracle/promptAssembly.js";
+import { isGeminiPickerModel } from "../gemini-web/models.js";
 import type { BrowserAttachment } from "./types.js";
 import { buildAttachmentPlan } from "./policies.js";
 import { createStoredZip } from "./zipBundle.js";
@@ -21,6 +22,8 @@ import {
   formatAttachmentBasenameCollisionMessage,
 } from "./attachmentValidation.js";
 
+const SUBSCRIPTION_BROWSER_INPUT_LIMIT = 200_000;
+const GEMINI_INLINE_CHAR_BUDGET = 19_000;
 const DEFAULT_BROWSER_INLINE_CHAR_BUDGET = 60_000;
 const MAX_BROWSER_ATTACHMENTS = 10;
 const MAX_BROWSER_ZIP_BUNDLE_BYTES = 128 * 1024 * 1024;
@@ -521,18 +524,8 @@ export async function assembleBrowserPrompt(
   const sections = createFileSections(files, cwd);
   const markdown = buildPromptMarkdown(systemPrompt, userPrompt, sections);
 
-  const attachmentsPolicy: "auto" | "never" | "always" = runOptions.browserInlineFiles
-    ? "never"
-    : (runOptions.browserAttachments ?? "auto");
   const bundleRequested = Boolean(runOptions.browserBundleFiles);
   const bundleFormat = runOptions.browserBundleFormat ?? "auto";
-  if (attachmentsPolicy === "never" && rawUploadAttachments.length > 0) {
-    throw new FileValidationError(
-      "Raw or binary files cannot be pasted inline when browser attachments are disabled. Use --browser-attachments auto or always.",
-      { files: rawUploadAttachments.map((attachment) => attachment.displayPath) },
-    );
-  }
-
   const inlinePlan = buildAttachmentPlan(sections, { inlineFiles: true, bundleRequested });
   const uploadPlan = buildAttachmentPlan(sections, { inlineFiles: false, bundleRequested });
 
@@ -544,6 +537,24 @@ export async function assembleBrowserPrompt(
     .filter(Boolean)
     .join("\n\n")
     .trim();
+  const pickerModel = isGeminiPickerModel(runOptions.model);
+  const geminiUpload = pickerModel ? process.env.ORACLE_GEMINI_UPLOAD : undefined;
+  const largeGeminiPrompt =
+    geminiUpload === "auto" && inlineComposerText.length > GEMINI_INLINE_CHAR_BUDGET;
+  const forceGeminiUpload =
+    geminiUpload === "1" ||
+    (largeGeminiPrompt && discoveredFiles.length <= MAX_BROWSER_ATTACHMENTS);
+  const attachmentsPolicy = forceGeminiUpload
+    ? "always"
+    : geminiUpload === "0" || geminiUpload === "auto" || runOptions.browserInlineFiles
+      ? "never"
+      : (runOptions.browserAttachments ?? "auto");
+  if (attachmentsPolicy === "never" && rawUploadAttachments.length > 0) {
+    throw new FileValidationError(
+      "Raw or binary files cannot be pasted inline when browser attachments are disabled. Use --browser-attachments auto or always.",
+      { files: rawUploadAttachments.map((attachment) => attachment.displayPath) },
+    );
+  }
   const selectedPlan =
     attachmentsPolicy === "never"
       ? inlinePlan
@@ -569,11 +580,13 @@ export async function assembleBrowserPrompt(
   const resolvedBundleFormat = resolveBrowserBundleFormat(bundleFormat, {
     hasRawUploadFiles: rawUploadAttachments.length > 0,
   });
-  const bundleScope = resolveBrowserBundleScope(resolvedBundleFormat, {
-    bundleRequested,
-    rawAttachmentCount: rawUploadAttachments.length,
-    textAttachmentCount: selectedPlan.attachments.length,
-  });
+  const bundleScope = forceGeminiUpload
+    ? "none"
+    : resolveBrowserBundleScope(resolvedBundleFormat, {
+        bundleRequested,
+        rawAttachmentCount: rawUploadAttachments.length,
+        textAttachmentCount: selectedPlan.attachments.length,
+      });
   const shouldBundle = bundleScope !== "none";
   let composerText = (
     !shouldBundle && selectedPlan.inlineBlock
@@ -641,6 +654,37 @@ export async function assembleBrowserPrompt(
         TOKENIZER_OPTIONS,
       );
       estimatedInputTokens += attachmentTokens;
+    }
+
+    if (pickerModel || runOptions.model === "gemini-4-argon") {
+      const inputBudget = Math.min(
+        runOptions.maxInput ?? SUBSCRIPTION_BROWSER_INPUT_LIMIT,
+        SUBSCRIPTION_BROWSER_INPUT_LIMIT,
+      );
+      if (estimatedInputTokens > inputBudget) {
+        throw new Error(
+          `Estimated Gemini browser input (${estimatedInputTokens} tokens) exceeds the ${inputBudget}-token subscription budget.`,
+        );
+      }
+    }
+
+    if (largeGeminiPrompt && discoveredFiles.length === 0) {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), GENERATED_BUNDLE_DIR_PREFIX));
+      const displayPath = "oracle-prompt.txt";
+      const promptFile = path.join(dir, displayPath);
+      attachments.push({
+        path: promptFile,
+        displayPath,
+        sizeBytes: Buffer.byteLength(userPrompt),
+        generatedBundle: true,
+      });
+      await fs.writeFile(promptFile, userPrompt, { mode: 0o600 });
+      composerText = [
+        systemPrompt,
+        "Read the attached oracle-prompt.txt and follow the instructions in it.",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
     }
 
     let fallback: BrowserPromptArtifacts["fallback"] = null;

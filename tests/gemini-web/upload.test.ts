@@ -14,7 +14,11 @@ describe("gemini-web uploads", () => {
     vi.restoreAllMocks();
   });
 
-  it("sends mime metadata for image and non-image uploads", async () => {
+  it.each([
+    { model: "gemini-3.5-flash", hash: "56fdd199312815e2", modelCode: 1, thinkingCode: 1 },
+    { model: "gemini-4-argon", hash: "95a4c0abcba24364", modelCode: 8, thinkingCode: 2 },
+  ] as const)("serializes mime metadata and model selection for $model", async (spec) => {
+    const { model, hash, modelCode, thinkingCode } = spec;
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "oracle-gemini-upload-"));
     const imagePath = path.join(tempDir, "input.png");
     const textPath = path.join(tempDir, "notes.txt");
@@ -67,7 +71,7 @@ describe("gemini-web uploads", () => {
       const result = await runGeminiWebOnce({
         prompt: "Describe the attachments.",
         files: [imagePath, textPath],
-        model: "gemini-3.5-flash",
+        model,
         cookieMap: { sid: "cookie" },
       });
 
@@ -89,14 +93,14 @@ describe("gemini-web uploads", () => {
         null,
         0,
       ]);
-      expect(requestPayload?.[79]).toBe(1);
-      expect(requestPayload?.[80]).toBe(1);
+      expect(requestPayload?.[79]).toBe(modelCode);
+      expect.soft(requestPayload?.[80]).toBe(thinkingCode);
       expect(JSON.parse(modelHeader ?? "null")).toEqual([
         1,
         null,
         null,
         null,
-        "56fdd199312815e2",
+        hash,
         null,
         null,
         1,
@@ -106,8 +110,8 @@ describe("gemini-web uploads", () => {
         2,
         null,
         null,
-        1,
-        1,
+        modelCode,
+        thinkingCode,
         expect.stringMatching(/^[0-9A-F-]{36}$/),
       ]);
       expect(fetchMock).toHaveBeenCalledTimes(4);

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { enforceGeminiOnly } from "../src/browser/provider.js";
 import { scopeSessionPathOption } from "../src/cli/sessionPathParsing.js";
 import "dotenv/config";
 import { fileURLToPath } from "node:url";
@@ -403,7 +404,7 @@ program
   .addOption(new Option("--message <text>", "Alias for --prompt.").hideHelp())
   .option(
     "--followup <sessionId|responseId>",
-    "Continue a stored ChatGPT browser conversation or an OpenAI/Azure Responses API run.",
+    "Continue a stored ChatGPT or Gemini web conversation, or an OpenAI/Azure Responses API run.",
   )
   .option(
     "--followup-model <model>",
@@ -1760,6 +1761,10 @@ function extractResponseIdFromSession(
 
 function buildRunOptionsFromMetadata(metadata: SessionMetadata): RunOracleOptions {
   const stored = metadata.options ?? {};
+  enforceGeminiOnly(getSessionMode(metadata), [
+    stored.model ?? DEFAULT_MODEL,
+    ...(stored.models ?? []),
+  ]);
   return {
     prompt: stored.prompt ?? "",
     model: (stored.model as ModelName) ?? DEFAULT_MODEL,
@@ -2101,7 +2106,7 @@ async function runRootCommand(options: CliOptions): Promise<void> {
   }
   const resolvedModel: ModelName =
     normalizedMultiModels[0] ?? (isGemini ? resolveApiModel(cliModelArg) : resolvedModelCandidate);
-  if (options.geminiBrowserMode && (engine !== "browser" || !isGemini)) {
+  if (!options.followup && options.geminiBrowserMode && (engine !== "browser" || !isGemini)) {
     throw new Error("--gemini-browser-mode requires --engine browser and a Gemini model.");
   }
   // A user-config apiModel override (known models only) wins over Gemini alias
@@ -2242,6 +2247,15 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     browserFollowup = await resolveBrowserFollowupReference(options.followup, sessionStore);
     if (browserFollowup) {
       engine = "browser";
+      if (
+        browserFollowup.model.startsWith("gemini-") &&
+        !optionUsesDefault("model") &&
+        inferModelFromLabel(cliModelArg) !== browserFollowup.model
+      ) {
+        throw new Error(
+          `This Gemini conversation uses ${browserFollowup.model}. Continue without --model or start a new session to change models.`,
+        );
+      }
       resolvedOptions.model = browserFollowup.model;
       resolvedOptions.effectiveModelId = browserFollowup.model;
       resolvedOptions.followupSessionId = browserFollowup.sessionId;
@@ -2260,6 +2274,14 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     }
   }
   const activeModel = resolvedOptions.model;
+  if (
+    options.followup &&
+    options.geminiBrowserMode &&
+    (engine !== "browser" || !activeModel.startsWith("gemini-"))
+  ) {
+    throw new Error("--gemini-browser-mode requires --engine browser and a Gemini model.");
+  }
+  enforceGeminiOnly(engine, [activeModel, ...normalizedMultiModels]);
   if (options.writeArtifacts && engine !== "browser") {
     throw new Error("--write-artifacts requires --engine browser.");
   }
@@ -2289,6 +2311,13 @@ async function runRootCommand(options: CliOptions): Promise<void> {
   const browserConfig = await (async (): Promise<BrowserSessionConfig | undefined> => {
     if (sessionMode !== "browser") return undefined;
     if (browserFollowup) {
+      if (activeModel.startsWith("gemini-")) {
+        const { resolveBrowserModelLabel } = await import("../src/cli/browserConfig.js");
+        return {
+          ...browserFollowup.browserConfig,
+          desiredModel: resolveBrowserModelLabel(activeModel, activeModel),
+        };
+      }
       return browserFollowup.browserConfig;
     }
     const { buildBrowserConfig, resolveBrowserModelLabel } =

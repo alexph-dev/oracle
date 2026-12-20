@@ -3,7 +3,7 @@
 Oracle supports Gemini in two distinct ways:
 
 1. **Gemini API mode** (`--engine api`) via `GEMINI_API_KEY`
-2. **Gemini web (cookie) mode** (`--engine browser`) via your signed-in Chrome cookies at `gemini.google.com` (no API key required)
+2. **Gemini web mode** (`--engine browser`) via a signed-in Chrome profile at `gemini.google.com` (no API key required)
 
 ## Usage (API)
 
@@ -31,9 +31,19 @@ The `gemini` API alias now selects **Gemini 4 Carbon**. Explicit stable targets 
    oracle --engine api --model gemini-3.5-flash-lite --prompt "..."
    ```
 
-## Usage (Gemini web / cookies)
+## Usage (Gemini web)
 
-Gemini web mode is a cookie-based client for `gemini.google.com`. It does **not** use `GEMINI_API_KEY` and does **not** drive ChatGPT.
+Neon and Carbon use the signed-in Gemini model picker and verify High thinking before sending each review. Use `--browser-manual-login-profile-dir` or set `ORACLE_NEON_PROFILE` / `ORACLE_CARBON_PROFILE` to the dedicated Chrome profile. Set the corresponding `ORACLE_NEON_ACCOUNT` / `ORACLE_CARBON_ACCOUNT` to require the signed-in account to match.
+
+```bash
+oracle --engine browser --model gemini-4-carbon --remote-chrome 127.0.0.1:9555 \
+  --browser-no-focus --browser-attachments always --slug carbon-review -p "Review this design."
+oracle --followup carbon-review -p "Reconsider the second option."
+```
+
+An already-running per-account Chrome provides the CDP endpoint on either host. The picker route opens an owned tab and holds an upstream tab lease. It accepts at most two concurrent new runs per profile when attached and `ORACLE_GEMINI_MAXPAR=2` is set. Use `ORACLE_GEMINI_UPLOAD=1|0|auto` to force uploads, force inline evidence, or switch to uploads over 19,000 characters when the packet fits the ten-file limit. In auto mode, an oversized standalone prompt is sent as a text attachment.
+
+Neon, Carbon, and Argon web reviews have a 200,000-token estimated input budget. `ORACLE_GEMINI_ONLY=1` restricts CLI and MCP consultations and browser dispatch to Gemini web. Argon and the other cookie-client models use Gemini’s signed-in web requests.
 
 Prereqs:
 
@@ -43,6 +53,14 @@ Prereqs:
 Examples:
 
 ```bash
+# Argon through your signed-in subscription, with the browser hidden on macOS
+oracle --engine browser --model gemini-4-argon --browser-manual-login \
+  --browser-hide-window --slug argon-design --prompt "Review this design."
+
+# Continue the same conversation; retains its model and browser profile
+oracle --followup argon-design --browser-hide-window \
+  --prompt "What is the most important change?"
+
 # Text run
 oracle --engine browser --model gemini-3.5-flash --prompt "Say OK."
 
@@ -64,10 +82,11 @@ oracle --engine browser --model gemini-3.1-pro \
 
 Notes:
 
-- Current explicit IDs are `gemini-3.1-flash-lite`, `gemini-3.5-flash`, and `gemini-3.1-pro`.
+- Cookie-client IDs include `gemini-4-argon`, `gemini-3.1-flash-lite`, `gemini-3.5-flash`, and `gemini-3.1-pro`.
 - Legacy `gemini-3-pro`, `gemini-2.5-pro`, and `gemini-2.5-flash` browser names remain accepted and map to current Gemini web models.
-- If your logged-in Gemini account can’t access the requested model, Oracle auto-falls back to Gemini 3.1 Flash-Lite and logs the fallback in verbose mode.
+- Argon and saved follow-ups fail if the selected model is unavailable. Other new web runs can fall back to Gemini 3.1 Flash-Lite and log the fallback in verbose mode.
 - Pass `--no-gemini-fallback` to fail instead when the requested web model is unavailable.
+- Saved picker follow-ups reopen the exact saved URL and reselect the model and High. Cookie-client follow-ups use the latest persisted conversation/reply/candidate IDs. They retain the effective model even if the global default is ChatGPT, reject model changes, and fail on missing metadata or a changed conversation ID. Continue from the latest child session for subsequent turns. Older sessions without these IDs and Deep Think DOM runs cannot be continued.
 - Gemini web requests accept response headers up to 64 KiB automatically, including Google's large security and reporting policies; no Node options are required. These requests honor `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` (including lowercase equivalents) and Node's TLS trust configuration.
 - This path runs fully in Node/TypeScript (no Python/venv dependency).
 - Local MCP consultations and detached workers use the same Gemini executor as the CLI and preserve the session's saved Gemini options. The explicit model key takes precedence over ChatGPT picker labels.
@@ -104,7 +123,7 @@ Notes:
 
 ## Opt-in thinking DOM transport
 
-The local browser executor supports `--gemini-browser-mode auto|http|dom`. Omitting it (or `auto`) preserves the existing routing: ordinary Gemini models use HTTP, while text-only Deep Think uses DOM. `http` explicitly selects the cookie client. HTTP errors never trigger DOM fallback.
+The local browser executor supports `--gemini-browser-mode auto|http|dom`. Omitting it (or `auto`) selects the picker for Neon and Carbon, DOM for text-only Deep Think, and HTTP for the remaining supported web requests. `http` explicitly selects the cookie client for supported models. HTTP errors never trigger DOM fallback.
 
 For experimental, text-only Extended Thinking UI automation, use:
 
@@ -112,6 +131,6 @@ For experimental, text-only Extended Thinking UI automation, use:
 oracle --engine browser --model gemini-3.1-pro --gemini-browser-mode dom -p "Review this design"
 ```
 
-Explicit DOM mode supports only `gemini-3.1-pro` (including its legacy Pro aliases) and `gemini-3-deep-think`. It requires a uniquely matching, visible, enabled mode control and a matching active mode before sending the prompt. Titles, accessible labels, test IDs, and the descriptions “Complex Problem Solving” and “Max Parallel Reasoning” are recognized. Missing, ambiguous, or wrong-mode evidence aborts; Oracle does not switch to HTTP. This observes UI mode labels, not backend model identity.
+The upstream thinking transport supports `gemini-3.1-pro` (including its legacy Pro aliases) and `gemini-3-deep-think`. It requires a uniquely matching, visible, enabled mode control and a matching active mode before sending the prompt. Titles, accessible labels, test IDs, and the descriptions “Complex Problem Solving” and “Max Parallel Reasoning” are recognized. Missing, ambiguous, or wrong-mode evidence aborts; Oracle does not switch to HTTP. This observes UI mode labels, not backend model identity.
 
 DOM mode rejects file attachments, image generation/editing, and `--remote-host`; use an explicit HTTP run for those operations. Text inlined into the prompt is supported. The transport choice is saved with sessions and reused by restart. The new Extended Thinking route is qualified against synthetic fixtures only; signed-in Gemini layouts and account eligibility have not been live-qualified. Keep using HTTP unless you deliberately opt into this experimental route.

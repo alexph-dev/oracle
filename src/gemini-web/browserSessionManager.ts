@@ -21,14 +21,16 @@ import {
 export interface GeminiBrowserSession {
   profileDir: string;
   port: number;
+  host: string;
   client: ChromeClient;
   targetId?: string;
-  close: () => Promise<void>;
+  close: (options?: { closeTarget?: boolean }) => Promise<void>;
 }
 
 export interface OpenGeminiBrowserSessionInput {
   browserConfig: BrowserRunOptions["config"];
   keepBrowserDefault: boolean;
+  strictTab?: boolean;
   purpose: string;
   log?: BrowserLogger;
 }
@@ -36,7 +38,7 @@ export interface OpenGeminiBrowserSessionInput {
 export async function openGeminiBrowserSession(
   input: OpenGeminiBrowserSessionInput,
 ): Promise<GeminiBrowserSession> {
-  const { browserConfig, keepBrowserDefault, purpose, log } = input;
+  const { browserConfig, keepBrowserDefault, strictTab, purpose, log } = input;
   const resolvedConfig = resolveBrowserConfig({
     ...browserConfig,
     manualLogin: true,
@@ -55,14 +57,20 @@ export async function openGeminiBrowserSession(
       logger,
       "about:blank",
       endpoint.browserWSEndpoint,
-      { approvalWaitMs: resolvedConfig.approvalWaitMs, fallbackToDefault: false },
+      {
+        approvalWaitMs: resolvedConfig.approvalWaitMs,
+        fallbackToDefault: false,
+        background: resolvedConfig.hideWindow || resolvedConfig.noFocus,
+      },
     );
     return {
       profileDir: endpoint.profileRoot ?? profileDir,
       port: endpoint.port,
+      host: endpoint.host,
       client: connection.client,
       targetId: connection.targetId,
-      close: () => connection.close({ preserveTarget: keepBrowser }),
+      close: (options) =>
+        connection.close({ preserveTarget: keepBrowser && !options?.closeTarget }),
     };
   }
 
@@ -70,7 +78,17 @@ export async function openGeminiBrowserSession(
 
   let port = await readDevToolsPort(profileDir);
   let launchedChrome: Awaited<ReturnType<typeof launchChrome>> | null = null;
-  let chromeWasLaunched = false;
+  const stopLaunchedChrome = async () => {
+    if (!launchedChrome) return;
+    try {
+      launchedChrome.kill();
+    } catch {
+      /* Chrome may already be closed. */
+    }
+    await cleanupStaleProfileState(profileDir, log, { lockRemovalMode: "never" }).catch(
+      () => undefined,
+    );
+  };
 
   if (port) {
     const probe = await verifyDevToolsReachable({ port });
@@ -91,7 +109,6 @@ export async function openGeminiBrowserSession(
       log ?? (() => {}),
     );
     port = launchedChrome.port;
-    chromeWasLaunched = true;
     await writeDevToolsActivePort(profileDir, port);
     if (launchedChrome.pid) {
       await writeChromePid(profileDir, launchedChrome.pid);
@@ -100,44 +117,32 @@ export async function openGeminiBrowserSession(
     log?.(`[gemini-web] Reusing Chrome on port ${port} for ${purpose}.`);
   }
 
-  const connection = await connectWithNewTab(port, log ?? (() => {}), undefined);
+  const connection = await connectWithNewTab(port, log ?? (() => {}), undefined, undefined, {
+    background: (resolvedConfig.hideWindow || resolvedConfig.noFocus) && !resolvedConfig.headless,
+    ...(strictTab && { fallbackToDefault: false }),
+  }).catch(async (error) => {
+    await stopLaunchedChrome();
+    throw error;
+  });
   const client = connection.client;
   const targetId = connection.targetId;
 
-  const close = async (): Promise<void> => {
-    if (keepBrowser) {
-      try {
-        await client.close();
-      } catch {
-        /* ignore */
-      }
-      return;
-    }
-
-    if (targetId && port) {
+  const close: GeminiBrowserSession["close"] = async (options) => {
+    if (targetId && (!keepBrowser || options?.closeTarget)) {
       await closeTab(port, targetId, log ?? (() => {})).catch(() => undefined);
     }
     try {
       await client.close();
     } catch {
-      /* ignore */
+      /* The tab may already be gone. */
     }
-
-    if (chromeWasLaunched && launchedChrome) {
-      try {
-        launchedChrome.kill();
-      } catch {
-        /* ignore */
-      }
-      await cleanupStaleProfileState(profileDir, log, { lockRemovalMode: "never" }).catch(
-        () => undefined,
-      );
-    }
+    if (!keepBrowser) await stopLaunchedChrome();
   };
 
   return {
     profileDir,
     port,
+    host: "127.0.0.1",
     client,
     targetId: targetId ?? undefined,
     close,

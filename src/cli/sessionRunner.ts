@@ -1,3 +1,4 @@
+import { enforceGeminiOnly } from "../browser/provider.js";
 import kleur from "kleur";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
@@ -155,6 +156,7 @@ export async function performSessionRun({
     throw cancellationError;
   };
   try {
+    enforceGeminiOnly(mode, [modelForStatus, ...(runOptions.models ?? [])]);
     if (mode === "browser") {
       if (!browserConfig) {
         throw new Error("Missing browser configuration for session.");

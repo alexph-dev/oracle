@@ -1,3 +1,3 @@
 )]}'
 
-[[null, null, "[null, [\"synthetic-cid\", \"synthetic-rid\", \"synthetic-rcid\"], null, null, [[\"synthetic-rcid\", [\"ORACLE_REMOTE_GEMINI_392_OK\"]]]]"]]
+[[null, null, "[null, [\"c_synthetic\", \"r_synthetic\", \"rc_synthetic\"], null, null, [[\"rc_synthetic\", [\"ORACLE_REMOTE_GEMINI_392_OK\"]]]]"]]

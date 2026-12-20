@@ -25,6 +25,17 @@ function makeBodyWithText(rcid: string, text: string): unknown[] {
 }
 
 describe("gemini-web parseGeminiStreamGenerateResponse", () => {
+  it("retains conversation and candidate ids across length-prefixed web frames", () => {
+    const body = makeBodyWithText("rc_final", "READY");
+    body[1] = ["c_conversation", "r_reply"];
+    const frame = JSON.stringify([["wrb.fr", null, JSON.stringify(body)]]);
+    const trailer = JSON.stringify([["di", 1]]);
+    const raw = `)]}'\n\n${frame.length}\n${frame}\n${trailer.length}\n${trailer}\n`;
+    const parsed = parseGeminiStreamGenerateResponse(raw);
+    expect(parsed.text).toBe("READY");
+    expect(parsed.metadata).toEqual(["c_conversation", "r_reply", "rc_final"]);
+  });
+
   it("parses text + thoughts from minimal body payload", () => {
     const candidate: unknown[] = [];
     candidate[0] = "rcid-1";

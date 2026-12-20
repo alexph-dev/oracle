@@ -1,6 +1,7 @@
 import type { RunOracleOptions } from "../oracle/types.js";
 import type { BrowserRunOptions, BrowserRunResult } from "./types.js";
-import { resolveBrowserProvider } from "./provider.js";
+import { isGeminiPickerModel } from "../gemini-web/models.js";
+import { enforceGeminiOnly, resolveBrowserProvider } from "./provider.js";
 
 export type BrowserExecutor = (options: BrowserRunOptions) => Promise<BrowserRunResult>;
 
@@ -22,6 +23,7 @@ export async function resolveBrowserExecutor(
   remote?: { host: string; token?: string },
 ): Promise<BrowserExecutor> {
   const provider = resolveBrowserProvider(options.model);
+  enforceGeminiOnly("browser", [options.model]);
   if (!provider) {
     throw new Error(`Unsupported browser model: ${options.model}. Use a GPT or Gemini model.`);
   }
@@ -36,6 +38,19 @@ export async function resolveBrowserExecutor(
     }
     const { createRemoteBrowserExecutor } = await import("../remote/client.js");
     return createRemoteBrowserExecutor({ ...remote, runOptions: options });
+  }
+  if (isGeminiPickerModel(options.model)) {
+    if (options.geminiBrowserMode === "http") {
+      throw new Error(`The verified ${options.model} web route requires the browser model picker.`);
+    }
+    if (options.generateImage || options.editImage || options.youtube) {
+      throw new Error(
+        `The ${options.model} browser picker route supports text reviews and file attachments.`,
+      );
+    }
+    const { runNeonBrowser } = await import("../gemini-web/neonBrowser.js");
+    const model = options.model;
+    return (runOptions) => runNeonBrowser({ ...runOptions, model });
   }
   if (provider === "gemini") {
     const { createGeminiWebExecutor } = await import("../gemini-web/index.js");

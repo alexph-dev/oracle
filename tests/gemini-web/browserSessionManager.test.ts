@@ -104,6 +104,7 @@ describe("openGeminiBrowserSession", () => {
         await import("../../src/gemini-web/browserSessionManager.js");
       const browserConfig = {
         attachRunning,
+        hideWindow: true,
         remoteChrome: { host: endpoint.host, port: endpoint.port },
         approvalWaitMs: 60_000,
       };
@@ -122,7 +123,7 @@ describe("openGeminiBrowserSession", () => {
         expect.any(Function),
         "about:blank",
         endpoint.browserWSEndpoint,
-        { approvalWaitMs: 60_000, fallbackToDefault: false },
+        { approvalWaitMs: 60_000, fallbackToDefault: false, background: true },
       );
       expect(readDevToolsPort).not.toHaveBeenCalled();
       expect(launchChrome).not.toHaveBeenCalled();
@@ -147,33 +148,49 @@ describe("openGeminiBrowserSession", () => {
       });
       expect(launchChrome).toHaveBeenCalledOnce();
       expect(launchChrome.mock.calls[0]?.[0]).toMatchObject({ noFocus: false });
-      expect(connectWithNewTab).toHaveBeenCalledWith(9222, expect.any(Function), undefined);
+      expect(connectWithNewTab).toHaveBeenCalledWith(
+        9222,
+        expect.any(Function),
+        undefined,
+        undefined,
+        { background: "noFocus" in browserConfig },
+      );
       await session.close();
     },
   );
 
-  it("prefers an explicit manual-login profile dir over the environment", async () => {
-    const explicitDir = path.join(tempRoot, "explicit-profile");
-    process.env.ORACLE_BROWSER_PROFILE_DIR = path.join(tempRoot, "env-profile");
+  it.each([false, true])(
+    "prefers an explicit profile and preserves hidden launch mode (hidden=%s)",
+    async (hideWindow) => {
+      const explicitDir = path.join(tempRoot, "explicit-profile");
+      process.env.ORACLE_BROWSER_PROFILE_DIR = path.join(tempRoot, "env-profile");
 
-    const { openGeminiBrowserSession } =
-      await import("../../src/gemini-web/browserSessionManager.js");
-    const session = await openGeminiBrowserSession({
-      browserConfig: { manualLoginProfileDir: explicitDir },
-      keepBrowserDefault: false,
-      purpose: "test",
-    });
+      const { openGeminiBrowserSession } =
+        await import("../../src/gemini-web/browserSessionManager.js");
+      const session = await openGeminiBrowserSession({
+        browserConfig: { manualLoginProfileDir: explicitDir, hideWindow },
+        keepBrowserDefault: false,
+        purpose: "test",
+      });
 
-    expect(session.profileDir).toBe(explicitDir);
-    expect(launchChrome).toHaveBeenCalledWith(
-      expect.objectContaining({
-        manualLogin: true,
-        manualLoginProfileDir: explicitDir,
-      }),
-      explicitDir,
-      expect.any(Function),
-    );
-  });
+      expect(connectWithNewTab).toHaveBeenCalledWith(
+        9222,
+        expect.any(Function),
+        undefined,
+        undefined,
+        { background: hideWindow },
+      );
+      expect(session.profileDir).toBe(explicitDir);
+      expect(launchChrome).toHaveBeenCalledWith(
+        expect.objectContaining({
+          manualLogin: true,
+          manualLoginProfileDir: explicitDir,
+        }),
+        explicitDir,
+        expect.any(Function),
+      );
+    },
+  );
 
   it("uses ORACLE_BROWSER_PROFILE_DIR when no explicit profile dir is set", async () => {
     const envDir = path.join(tempRoot, "env-profile");

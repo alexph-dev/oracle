@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   assembleBrowserPrompt,
   cleanupGeneratedBrowserBundles,
@@ -1151,4 +1151,37 @@ describe("assembleBrowserPrompt", () => {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
   });
+});
+
+test.each(["gemini-4-neon", "gemini-4-carbon", "gemini-4-argon"] as const)(
+  "enforces the estimated subscription input budget for %s",
+  async (model) => {
+    const options = { prompt: "Test the boundary", model };
+    const atLimit = await assembleBrowserPrompt(options, { tokenizeImpl: () => 200_000 });
+    expect(atLimit.estimatedInputTokens).toBe(200_000);
+    await expect(assembleBrowserPrompt(options, { tokenizeImpl: () => 200_001 })).rejects.toThrow(
+      "exceeds the 200000-token subscription budget",
+    );
+  },
+);
+
+test("Gemini auto upload writes and cleans a long standalone prompt attachment", async () => {
+  vi.stubEnv("ORACLE_GEMINI_UPLOAD", "auto");
+  try {
+    const prompt = "evidence ".repeat(3_000).trim();
+    const artifacts = await assembleBrowserPrompt(
+      { prompt, model: "gemini-4-carbon" },
+      { tokenizeImpl: fastTokenizer },
+    );
+    try {
+      expect(artifacts.composerText).toContain("Read the attached oracle-prompt.txt");
+      expect(artifacts.attachments).toHaveLength(1);
+      expect(await fs.readFile(artifacts.attachments[0].path, "utf8")).toBe(prompt);
+    } finally {
+      await cleanupGeneratedBrowserBundles(artifacts);
+    }
+    await expect(fs.stat(artifacts.attachments[0].path)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

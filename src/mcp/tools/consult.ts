@@ -1,3 +1,4 @@
+import { enforceGeminiOnly } from "../../browser/provider.js";
 import type { McpServer, CallToolResult, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { getCliVersion } from "../../version.js";
@@ -588,6 +589,7 @@ export async function runConsultTool(
       userConfig,
       env: process.env,
     }));
+    enforceGeminiOnly(resolvedEngine, [runOptions.model, ...(runOptions.models ?? [])]);
   } catch (error) {
     return {
       isError: true,

@@ -65,6 +65,9 @@ const BROWSER_MODEL_LABELS: [ModelName, string][] = [
   ["gpt-5.4", "Thinking 5.4"],
   ["gpt-5.2", "GPT-5.2"], // Selects "Auto" in ChatGPT UI
   ["gpt-5.1", "GPT-5.2"], // Legacy alias → Auto
+  ["gemini-4-neon", "Gemini 4 Neon"],
+  ["gemini-4-carbon", "Gemini 4 Carbon"],
+  ["gemini-4-argon", "Gemini 4 Argon"],
   ["gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite"],
   ["gemini-3.5-flash", "Gemini 3.5 Flash"],
   ["gemini-3.1-pro", "Gemini 3.1 Pro"],
@@ -369,7 +372,14 @@ export async function buildBrowserConfig(
     headless: options.browserHeadless === true ? true : undefined,
     keepBrowser: options.browserKeepBrowser ? true : undefined,
     manualLogin: options.browserManualLogin === undefined ? undefined : options.browserManualLogin,
-    manualLoginProfileDir: options.browserManualLoginProfileDir ?? undefined,
+    manualLoginProfileDir:
+      (baseModel === "gemini-4-neon"
+        ? process.env.ORACLE_NEON_PROFILE
+        : baseModel === "gemini-4-carbon"
+          ? process.env.ORACLE_CARBON_PROFILE
+          : undefined) ??
+      options.browserManualLoginProfileDir ??
+      undefined,
     manualLoginCookieSync: inline?.cookies?.length ? true : options.browserManualLoginCookieSync,
     copyProfileSource: options.copyProfile ?? undefined,
     hideWindow: options.browserHideWindow ? true : undefined,

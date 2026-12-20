@@ -103,6 +103,103 @@ function waitForChildOutput(child: CliChild, timeoutMs: number): Promise<void> {
 }
 
 describe("oracle CLI integration", () => {
+  test.each(["api", "browser"])(
+    "Gemini-only mode refuses stored GPT %s runs before replay",
+    async (mode) => {
+      const home = await mkdtemp(path.join(os.tmpdir(), "oracle-replay-"));
+      try {
+        const parent = path.join(home, "sessions", "old-review");
+        await mkdir(parent, { recursive: true });
+        await writeFile(
+          path.join(parent, "meta.json"),
+          JSON.stringify({
+            id: "old-review",
+            mode,
+            status: "completed",
+            createdAt: new Date().toISOString(),
+            options: { model: "gpt-6-pro", prompt: "fixture", file: ["missing-file"] },
+          }),
+        );
+        const result = await execCli(["restart", "old-review"], {
+          env: {
+            ...process.env,
+            ORACLE_HOME_DIR: home,
+            ORACLE_GEMINI_ONLY: "1",
+            OPENAI_API_KEY: "",
+          },
+          timeout: INTEGRATION_TIMEOUT,
+        });
+        expect(result.code).not.toBe(0);
+        expect(result.stderr).toContain("Gemini web only");
+        expect(await readdir(path.join(home, "sessions"))).toEqual(["old-review"]);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+    INTEGRATION_TIMEOUT,
+  );
+
+  test.each([
+    { args: [], error: false, model: "gemini-4-carbon" },
+    { args: [], error: false, model: "gemini-4-neon" },
+    { args: ["--model", "gpt-6-pro"], error: true, model: "gemini-4-neon" },
+    { args: [], error: false },
+    { args: ["--model", "gemini-4-argon"], error: false },
+    { args: ["--model", "gpt-6-pro"], error: true },
+    { args: ["--model", "gemini-3.5-flash"], error: true },
+  ])(
+    "preserves Gemini follow-up model despite the configured ChatGPT default ($args)",
+    async ({ args, error, model = "gemini-4-argon" }) => {
+      const home = await mkdtemp(path.join(os.tmpdir(), "oracle-gemini-followup-"));
+      try {
+        const parent = path.join(home, "sessions", "argon-parent");
+        await mkdir(parent, { recursive: true });
+        await writeFile(
+          path.join(home, "config.json"),
+          JSON.stringify({ engine: "browser", model: "gpt-6-pro" }),
+        );
+        await writeFile(
+          path.join(parent, "meta.json"),
+          JSON.stringify({
+            id: "argon-parent",
+            mode: "browser",
+            status: "completed",
+            model,
+            createdAt: "2026-10-14T00:00:00Z",
+            options: {},
+            browser: {
+              config: {
+                manualLogin: true,
+                hideWindow: true,
+                manualLoginProfileDir: path.join(home, "profile"),
+              },
+              runtime:
+                model !== "gemini-4-argon"
+                  ? { conversationId: "abc123", tabUrl: "https://gemini.google.com/app/abc123" }
+                  : { geminiChatMetadata: ["c_conversation", "r_reply", "rc_candidate"] },
+            },
+          }),
+        );
+        const result = await execCli(
+          ["--followup", "argon-parent", "--dry-run", "summary", "-p", "Continue.", ...args],
+          {
+            env: { ...process.env, ORACLE_HOME_DIR: home, OPENAI_API_KEY: "" },
+            timeout: INTEGRATION_TIMEOUT,
+          },
+        );
+        expect(result.code, result.stderr).toBe(error ? 1 : 0);
+        if (error) expect(result.stderr).toContain(`This Gemini conversation uses ${model}`);
+        else
+          expect(result.stdout).toContain(
+            `target=Gemini 4 ${model === "gemini-4-neon" ? "Neon" : model === "gemini-4-carbon" ? "Carbon" : "Argon"}; requested=${model}`,
+          );
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+    INTEGRATION_TIMEOUT,
+  );
+
   test(
     "exits nonzero when a detached worker receives an unknown session id",
     async () => {

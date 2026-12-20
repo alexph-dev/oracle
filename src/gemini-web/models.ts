@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserLogger } from "../browser/types.js";
 
+export type GeminiPickerModel = "gemini-4-neon" | "gemini-4-carbon";
+
+export function isGeminiPickerModel(model: unknown): model is GeminiPickerModel {
+  return model === "gemini-4-neon" || model === "gemini-4-carbon";
+}
+
 export type GeminiWebModelId =
+  | "gemini-4-argon"
   | "gemini-3.1-flash-lite"
   | "gemini-3.5-flash"
   | "gemini-3.1-pro"
@@ -18,6 +25,12 @@ interface GeminiWebModelSpec {
 }
 
 const MODEL_SPECS: Record<GeminiWebModelId, GeminiWebModelSpec> = {
+  "gemini-4-argon": {
+    hash: "95a4c0abcba24364",
+    modelCode: 8,
+    thinkingCode: 2,
+    capacity: 2,
+  },
   "gemini-3.1-flash-lite": {
     hash: "1d44b34bcaa1c04d",
     modelCode: 6,
@@ -45,6 +58,10 @@ const MODEL_SPECS: Record<GeminiWebModelId, GeminiWebModelSpec> = {
 };
 
 const clientId = randomUUID().toUpperCase();
+
+export function isGeminiWebModelId(value: unknown): value is GeminiWebModelId {
+  return typeof value === "string" && Object.hasOwn(MODEL_SPECS, value);
+}
 
 export function buildGeminiWebModelHeader(model: GeminiWebModelId, webClientId = clientId): string {
   const spec = MODEL_SPECS[model];
@@ -87,8 +104,9 @@ export function resolveGeminiWebModel(
   const normalized = desired.toLowerCase().replace(/[_\s]+/g, "-");
 
   // API model IDs do not establish Gemini's private web routing headers.
+  // Argon keeps its locally verified web route.
   if (
-    normalized.startsWith("gemini-4-") ||
+    (normalized.startsWith("gemini-4-") && normalized !== "gemini-4-argon") ||
     ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"].includes(normalized)
   ) {
     throw new Error(
@@ -97,6 +115,8 @@ export function resolveGeminiWebModel(
   }
 
   switch (normalized) {
+    case "gemini-4-argon":
+      return "gemini-4-argon";
     case "gemini-3.1-pro":
     case "gemini-3-pro":
     case "gemini-3.0-pro":

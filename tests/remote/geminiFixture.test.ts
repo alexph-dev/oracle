@@ -16,13 +16,14 @@ vi.mock("@steipete/sweet-cookie", () => ({ getCookies }));
 
 afterEach(() => vi.restoreAllMocks());
 
-test("remote Gemini executes the real web client against a recorded protocol fixture with host cookies", async () => {
+test("remote Gemini continues the returned conversation through the real web protocol using host cookies", async () => {
   // Synthetic content in the same wire envelope used by the Gemini parser fixtures.
   const response = await readFile(
     new URL("../fixtures/gemini-web/remote-response.txt", import.meta.url),
     "utf8",
   );
   const requests: string[] = [];
+  const continuationMetadata: unknown[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     requests.push(url);
@@ -33,6 +34,9 @@ test("remote Gemini executes the real web client against a recorded protocol fix
       return new Response('<html>"SNlM0e":"synthetic-access-token"</html>');
     if (url.includes("/StreamGenerate")) {
       expect(String(init?.body)).toContain("fixture");
+      const envelope = JSON.parse(new URLSearchParams(String(init?.body)).get("f.req")!);
+      const payload = JSON.parse(envelope[1]);
+      continuationMetadata.push(payload[2]);
       return new Response(response);
     }
     throw new Error(`Unexpected fixture request: ${url}`);
@@ -57,8 +61,20 @@ test("remote Gemini executes the real web client against a recorded protocol fix
       },
     });
     expect(result.answerText).toBe("ORACLE_REMOTE_GEMINI_392_OK");
-    expect(getCookies).toHaveBeenCalledOnce();
-    expect(requests).toHaveLength(2);
+    expect(result.geminiChatMetadata).toEqual(["c_synthetic", "r_synthetic", "rc_synthetic"]);
+    expect(result.tabUrl).toBe("https://gemini.google.com/app/synthetic");
+    const followup = await execute({
+      prompt: "fixture follow-up",
+      model: "gemini-3.5-flash",
+      config: {
+        resumeConversationUrl: result.tabUrl,
+        geminiChatMetadata: result.geminiChatMetadata,
+      },
+    });
+    expect(followup.answerText).toBe("ORACLE_REMOTE_GEMINI_392_OK");
+    expect(continuationMetadata[1]).toEqual(["c_synthetic", "r_synthetic", "rc_synthetic"]);
+    expect(getCookies).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveLength(4);
     expect(requests.every((url) => url.startsWith("https://gemini.google.com/"))).toBe(true);
   } finally {
     await server.close();

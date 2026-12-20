@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import { mkdtemp } from "node:fs/promises";
+import type { BrowserAutomationConfig } from "../../src/browser/types.js";
 
 const {
   launchChrome,
@@ -33,7 +34,7 @@ const runGeminiWebWithFallback = vi.fn<(...args: unknown[]) => Promise<unknown>>
   rawResponseText: "",
   text: "ok",
   thoughts: "thinking",
-  metadata: { cid: "1" },
+  metadata: ["c_abc123", "r_reply1", "rc_candidate1"],
   images: [],
   effectiveModel: "gemini-3.1-pro",
 }));
@@ -216,6 +217,27 @@ describe("gemini-web executor", () => {
     );
   });
 
+  it.each([
+    { resumeConversationUrl: "https://gemini.google.com/app/abc123" },
+    { geminiChatMetadata: ["c_abc123", "r_reply1"] },
+    {
+      resumeConversationUrl: "https://gemini.google.com/app/other",
+      geminiChatMetadata: ["c_abc123", "r_reply1", "rc_candidate1"],
+    },
+  ])("rejects invalid follow-up state before loading cookies or sending: %j", async (config) => {
+    const { createGeminiWebExecutor } = await import("../../src/gemini-web/executor.js");
+    await expect(
+      createGeminiWebExecutor({})({
+        prompt: "continue",
+        model: "gemini-3.5-flash",
+        config: config as BrowserAutomationConfig,
+      }),
+    ).rejects.toThrow(/Gemini.*(metadata|conversation)/i);
+    expect(runGeminiWebWithFallback).not.toHaveBeenCalled();
+    expect(getCookies).not.toHaveBeenCalled();
+    expect(launchChrome).not.toHaveBeenCalled();
+  });
+
   it("propagates caller cancellation to the HTTP transport", async () => {
     const { createGeminiWebExecutor } = await import("../../src/gemini-web/executor.js");
     const cancellation = new AbortController();
@@ -281,7 +303,7 @@ describe("gemini-web executor", () => {
         rawResponseText: "",
         text: "intro",
         thoughts: null,
-        metadata: { chat: "meta" },
+        metadata: ["c_abc123", "r_intro", "rc_intro"],
         images: [],
         effectiveModel: "gemini-3.1-pro",
       })
@@ -289,7 +311,7 @@ describe("gemini-web executor", () => {
         rawResponseText: "",
         text: "edited",
         thoughts: null,
-        metadata: null,
+        metadata: ["c_abc123", "r_edit", "rc_edit"],
         images: [],
         effectiveModel: "gemini-3.1-pro",
       });
@@ -312,7 +334,7 @@ describe("gemini-web executor", () => {
     );
     expect(runGeminiWebWithFallback).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ chatMetadata: { chat: "meta" } }),
+      expect.objectContaining({ chatMetadata: ["c_abc123", "r_intro", "rc_intro"] }),
     );
     expect(saveFirstGeminiImageFromOutput).toHaveBeenCalledWith(
       expect.anything(),
